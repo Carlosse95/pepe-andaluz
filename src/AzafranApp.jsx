@@ -9771,12 +9771,22 @@ function ReportesView({ pedirGasto = 0, pedidos, historico, onGuardarHistorico, 
                       <div className="af-ticket-datos">
                         {g.folio ? (
                           <>
-                            <span className="af-mini-label">Folio del ticket</span>
-                            <code>{g.folio}</code>
-                            {g.folio2 && (<><span className="af-mini-label">Segundo número</span><code>{g.folio2}</code></>)}
-                            <button className={cn(badgeVariants({ variant: "neutral" }))} onClick={() => copiarTexto(g.folio, "Folio copiado")}>
-                              <Copy size={12} /> Copiar folio
+                            {/* Cada número es su propio botón: se toca y se copia.
+                                Antes eran texto suelto dentro de la hoja, que no
+                                deja seleccionar, y el segundo número no tenía
+                                forma de copiarse. */}
+                            <button type="button" data-vaul-no-drag className="af-folio-chip" title="Copiar folio" onClick={() => copiarTexto(g.folio, "Folio copiado")}>
+                              <span className="af-mini-label">Folio del ticket</span>
+                              <code>{g.folio}</code>
+                              <Copy size={14} />
                             </button>
+                            {g.folio2 && (
+                              <button type="button" data-vaul-no-drag className="af-folio-chip" title="Copiar segundo número" onClick={() => copiarTexto(g.folio2, "Segundo número copiado")}>
+                                <span className="af-mini-label">Segundo número</span>
+                                <code>{g.folio2}</code>
+                                <Copy size={14} />
+                              </button>
+                            )}
                           </>
                         ) : (
                           <span className="af-ink-soft text-xs">{infoDeTienda(g.tienda)?.pide || "Busca el folio en la foto del ticket."}</span>
@@ -9895,20 +9905,18 @@ function ReportesView({ pedirGasto = 0, pedidos, historico, onGuardarHistorico, 
                 <div className="af-ticket-datos">
                   {viendoTicket.gasto.folio ? (
                     <>
-                      <span className="af-mini-label">Folio del ticket</span>
-                      <code>{viendoTicket.gasto.folio}</code>
+                      <button type="button" data-vaul-no-drag className="af-folio-chip" title="Copiar folio" onClick={() => copiarTexto(viendoTicket.gasto.folio, "Folio copiado")}>
+                        <span className="af-mini-label">Folio del ticket</span>
+                        <code>{viendoTicket.gasto.folio}</code>
+                        <Copy size={14} />
+                      </button>
                       {viendoTicket.gasto.folio2 && (
-                        <>
+                        <button type="button" data-vaul-no-drag className="af-folio-chip" title="Copiar segundo número" onClick={() => copiarTexto(viendoTicket.gasto.folio2, "Segundo número copiado")}>
                           <span className="af-mini-label">Segundo número</span>
                           <code>{viendoTicket.gasto.folio2}</code>
-                        </>
+                          <Copy size={14} />
+                        </button>
                       )}
-                      <button
-                        className={cn(badgeVariants({ variant: "neutral" }))}
-                        onClick={() => { navigator.clipboard?.writeText(viendoTicket.gasto.folio); showToast("Folio copiado", "ok"); }}
-                      >
-                        <Copy size={12} /> Copiar folio
-                      </button>
                     </>
                   ) : (
                     <span className="af-ink-soft text-xs">
@@ -18421,6 +18429,10 @@ body:has(input:focus, textarea:focus) .af-fab { opacity: 0; pointer-events: none
 /* Un chip por dato fiscal: la etiqueta chiquita y el valor en monoespaciada,
    para reconocer de un vistazo cuál pide el portal. */
 .af-chip-fiscal { gap: 4px; }
+.af-folio-chip { display: inline-flex; align-items: center; gap: 8px; padding: 0; background: none; border: 0; cursor: pointer; color: var(--brand, hsl(var(--primary))); -webkit-tap-highlight-color: transparent; }
+.af-folio-chip code { user-select: text; -webkit-user-select: text; transition: background .15s ease; }
+.af-folio-chip:hover code { background: color-mix(in srgb, var(--ink-soft) 18%, transparent); }
+.af-folio-chip:active code { transform: translateY(1px); }
 .af-chip-fiscal-et { color: var(--ink-soft); font-size: var(--text-2xs); }
 .af-chip-fiscal-val { font-family: var(--fuente-titulos); font-weight: 700; max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .af-ticket-foto { flex: 1; min-height: 0; overflow: auto; padding: 16px; display: flex; align-items: flex-start; justify-content: center; background: color-mix(in srgb, var(--ink-soft) 6%, transparent); }
