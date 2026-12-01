@@ -1043,13 +1043,11 @@ const mensajePago = (pedido, abono, mensajes, pago) => {
     saldo: money(saldo),
     total: money(pedido.total || 0),
   });
-  // Si todavía debe algo, van los datos para transferir el resto. Sin esto Pepe
-  // tenía que mandarle el resumen completo aparte nada más por la CLABE.
-  if (saldo > 0 && pago && (pago.clabe || "").trim()) {
-    const banco = bloqueDatosBancarios(pago);
-    banco.push("");
-    banco.push(`Lo que falta también lo puede pagar ${enEfectivo(pedido?.entrega)}.`);
-    return texto + "\n\n" + banco.join("\n");
+  // Si todavía debe algo, solo una línea de cómo pagar el resto. Ya NO van los
+  // datos del banco: el cliente acaba de transferir con ellos y salía
+  // información repetida (Carlos, 1 dic 2026).
+  if (saldo > 0) {
+    return texto + `\n\nEl resto lo puede pagar ${pedido?.entrega ? "al recibirlo" : "al recogerlo"}, en efectivo o por transferencia.`;
   }
   return texto;
 };
