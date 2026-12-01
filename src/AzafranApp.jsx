@@ -1099,11 +1099,8 @@ const abrirWhatsApp = (telefono, texto) => {
 // No se usa whatsapp:// porque Pepe tiene WhatsApp y WhatsApp Business, y
 // con wa.me el iPhone le deja elegir con cuál mandarlo.
 const cerrarAlRegresar = (ventana) => {
-  // Solo en celular/tablet. En la compu wa.me puede quedarse como WhatsApp Web
-  // en esa pestaña, y cerrarla sola estorbaría. (El iPad dice ser Mac, por
-  // eso también se revisa si la pantalla es táctil.)
-  const esTactil = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || navigator.maxTouchPoints > 1;
-  if (!esTactil) return;
+  // En todos los aparatos, también en la compu (Carlos, 1 dic 2026: "muy
+  // práctico"). En la compu la pestaña de wa.me se cierra al regresar a la app.
   let seFue = false;
   const revisar = () => {
     if (document.visibilityState === "hidden") { seFue = true; return; }
