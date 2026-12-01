@@ -1083,7 +1083,41 @@ const abrirWhatsApp = (telefono, texto) => {
   const tel = telWhatsApp(telefono);
   const query = texto ? `?text=${encodeURIComponent(texto)}` : "";
   const url = tel ? `https://wa.me/${tel}${query}` : `https://wa.me/${query}`;
-  window.open(url, "_blank", "noopener,noreferrer");
+  // Sin "noopener" para quedarnos con la ventana y poder cerrarla. La conexión
+  // con la app se corta a mano enseguida, que es lo que noopener hacía.
+  const ventana = window.open(url, "_blank");
+  if (ventana) {
+    try { ventana.opener = null; } catch { /* algunos navegadores no dejan */ }
+    cerrarAlRegresar(ventana);
+  }
+};
+
+// La ventana de wa.me se queda en blanco después de pasar a WhatsApp. En el
+// iPhone Duo de Pepe, abierto, no salía cómo cerrarla y no podía volver a la
+// app (1 dic 2026). Se cierra sola cuando la app vuelve a verse DESPUÉS de
+// haberse ido a WhatsApp. Si se cerrara antes, WhatsApp no alcanzaba a abrir.
+// No se usa whatsapp:// porque Pepe tiene WhatsApp y WhatsApp Business, y
+// con wa.me el iPhone le deja elegir con cuál mandarlo.
+const cerrarAlRegresar = (ventana) => {
+  // Solo en celular/tablet. En la compu wa.me puede quedarse como WhatsApp Web
+  // en esa pestaña, y cerrarla sola estorbaría. (El iPad dice ser Mac, por
+  // eso también se revisa si la pantalla es táctil.)
+  const esTactil = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || navigator.maxTouchPoints > 1;
+  if (!esTactil) return;
+  let seFue = false;
+  const revisar = () => {
+    if (document.visibilityState === "hidden") { seFue = true; return; }
+    if (!seFue) return;
+    try { if (!ventana.closed) ventana.close(); } catch { /* el navegador no dejó */ }
+    quitar();
+  };
+  const quitar = () => {
+    document.removeEventListener("visibilitychange", revisar);
+    clearTimeout(tope);
+  };
+  document.addEventListener("visibilitychange", revisar);
+  // Si en 10 minutos no se volvió, ya no se vigila.
+  const tope = setTimeout(quitar, 10 * 60 * 1000);
 };
 
 // Estado de preparación/entrega del pedido (independiente de si ya se pagó o no).
@@ -15779,7 +15813,7 @@ export default function App() {
       const conLiga = `${texto}\n\nSu recibo: ${url}`;
       const tel = telWhatsApp(pedido.clienteTelefono);
       const destino = `https://wa.me/${tel}?text=${encodeURIComponent(conLiga)}`;
-      if (ventana && !ventana.closed) ventana.location.href = destino;
+      if (ventana && !ventana.closed) { ventana.location.href = destino; cerrarAlRegresar(ventana); }
       else abrirWhatsApp(pedido.clienteTelefono, conLiga);
       apuntarAvisoEnviado(pedido.id, "pago");
       setAvisoModal(null);
