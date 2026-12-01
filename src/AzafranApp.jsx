@@ -16346,6 +16346,20 @@ export default function App() {
         setAvisoModal({ pedido: pedidoObj, tipo: yaSabeDelPedido ? "cambio" : "nuevo" });
       } else if (abonoNuevo > 0) {
         setAvisoModal({ pedido: pedidoObj, tipo: "pago", abono: abonoNuevo });
+      } else {
+        // Se guardó sin nada nuevo que avisar: se ofrece volver a mandar el
+        // último mensaje que se le mandó. Pepe, para reenviar uno, cambiaba
+        // algo, guardaba y luego lo regresaba como estaba (Carlos, 1 dic 2026).
+        // La ventana ya dice "este mensaje ya se le mandó" y trae "No, ya se
+        // enteró", así que no estorba si solo se estaba corrigiendo algo.
+        const ultimo = Object.entries(pedidoObj.avisosEnviados || {})
+          .filter(([t]) => ["nuevo", "cambio", "pago", "avisado", "entregado"].includes(t))
+          .sort((a, b) => b[1] - a[1])[0];
+        const tipo = ultimo ? ultimo[0] : "nuevo";
+        const ultimoPago = (pedidoObj.abonos || [])[(pedidoObj.abonos || []).length - 1];
+        if (tipo !== "pago" || ultimoPago) {
+          setAvisoModal({ pedido: pedidoObj, tipo, ...(tipo === "pago" ? { abono: parseFloat(ultimoPago.monto) || 0 } : {}) });
+        }
       }
     }
 
