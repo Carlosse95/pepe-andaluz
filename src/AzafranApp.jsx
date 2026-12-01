@@ -17798,7 +17798,7 @@ input[type="date"]::-webkit-date-and-time-value { text-align: left; min-height: 
 .af-entrega-opciones > button { min-height: 52px; padding: 8px 8px; font-size: var(--text-sm); line-height: 1.2; }
 
 .af-letrero-nube {
-  position: sticky; top: 0; z-index: 60; display: flex; align-items: center; gap: 12px;
+  position: sticky; top: 0; z-index: 49; /* debajo del menú lateral del celular (z 50), que si no le tapaba el logo */ display: flex; align-items: center; gap: 12px;
   padding: 12px 16px; font-size: var(--text-sm); line-height: 1.35;
   background: var(--gold-soft); color: var(--ink); border-bottom: 1px solid var(--line);
 }
@@ -17813,7 +17813,7 @@ input[type="date"]::-webkit-date-and-time-value { text-align: left; min-height: 
 
 /* Pedido nuevo de la página: letrero que se queda arriba hasta aceptarlo o rechazarlo */
 .af-letrero-web {
-  position: sticky; top: 0; z-index: 59; display: flex; align-items: center; gap: 12px; width: 100%;
+  position: sticky; top: 0; z-index: 48; /* debajo del menú lateral del celular (z 50) */ display: flex; align-items: center; gap: 12px; width: 100%;
   padding: 12px 16px; border: none; cursor: pointer; font-size: var(--text-base); line-height: 1.3;
   background: hsl(var(--higo)); color: white; text-align: left;
 }
