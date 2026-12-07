@@ -37,6 +37,13 @@ const pesos = (n: number) => "$" + Math.round(n).toLocaleString("es-MX");
 const hoyMerida = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Merida" }).format(new Date());
 // La hora de ahora en Mérida, "HH:MM".
 const horaMerida = () => new Intl.DateTimeFormat("en-GB", { timeZone: "America/Merida", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date());
+// Para hoy mismo solo hay paellas y croquetas; lo demás, con un día de
+// anticipación. Y nada sale antes de 45 minutos. La página (menu-web/app.js)
+// ya no deja elegirlo; aquí se revisa otra vez, con 5 minutos de tolerancia
+// por lo que tarda en enviarse.
+const MINUTOS_PREPARAR = 45, TOLERANCIA = 5;
+const aMinutos = (h: string) => Number(h.slice(0, 2)) * 60 + Number(h.slice(3, 5));
+const pideAnticipo = (p: P) => !/^\s*croquetas?\b/i.test(texto(p.nombre, 80));
 const masDias = (iso: string, d: number) => {
   const f = new Date(iso + "T12:00:00Z");
   f.setUTCDate(f.getUTCDate() + d);
@@ -135,7 +142,7 @@ Deno.serve(async (req) => {
     !/^\d{4}-\d{2}-\d{2}$/.test(fecha) || fecha < hoy || fecha > masDias(hoy, 180) ? "Revisa el día del pedido." :
     !/^([01]\d|2[0-3]):[0-5]\d$/.test(hora) ? "Revisa la hora del pedido." :
     hora < "09:00" || hora > "20:00" ? "Trabajamos de 9:00 a. m. a 8:00 p. m.: elige una hora en ese horario." :
-    fecha === hoy && hora <= horaMerida() ? "Esa hora ya pasó: elige una más tarde u otro día." :
+    fecha === hoy && aMinutos(hora) < aMinutos(horaMerida()) + MINUTOS_PREPARAR - TOLERANCIA ? "Necesitamos al menos 45 minutos para prepararlo: elige una hora más tarde u otro día." :
     aDomicilio && direccion.length < 10 ? "Escribe la dirección completa de entrega." :
     aDomicilio && ubicacion && !/^https?:\/\//i.test(ubicacion) && !/^-?\d{1,2}\.\d+,\s*-?\d{1,3}\.\d+$/.test(ubicacion) ? "Revisa la ubicación." : "";
   if (falta) return responder({ error: falta }, 400);
@@ -194,6 +201,7 @@ Deno.serve(async (req) => {
       const x = buscar(platillos, it.id);
       const cantidad = numero(it.cantidad);
       if (!x || cantidad <= 0 || cantidad > 100 || cantidad % 1 !== 0) return responder({ error: "Un platillo del pedido ya no está disponible. Recarga la página." }, 409);
+      if (fecha === hoy && pideAnticipo(x)) return responder({ error: `${texto(x.nombre, 80)} se pide con un día de anticipación: elige otro día o quítalo del pedido.` }, 400);
       const precio = numero(x.precio);
       items.push({
         id: uid(), tipo: "extra", extraId: String(x.id), nombre: texto(x.nombre, 80),
