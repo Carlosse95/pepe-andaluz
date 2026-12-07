@@ -37,13 +37,13 @@ const pesos = (n: number) => "$" + Math.round(n).toLocaleString("es-MX");
 const hoyMerida = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Merida" }).format(new Date());
 // La hora de ahora en Mérida, "HH:MM".
 const horaMerida = () => new Intl.DateTimeFormat("en-GB", { timeZone: "America/Merida", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date());
-// Para hoy mismo solo hay paellas y croquetas; lo demás, con un día de
+// Para hoy mismo solo hay paellas, croquetas y alioli; lo demás, con un día de
 // anticipación. Y nada sale antes de 45 minutos. La página (menu-web/app.js)
 // ya no deja elegirlo; aquí se revisa otra vez, con 5 minutos de tolerancia
 // por lo que tarda en enviarse.
 const MINUTOS_PREPARAR = 45, TOLERANCIA = 5;
 const aMinutos = (h: string) => Number(h.slice(0, 2)) * 60 + Number(h.slice(3, 5));
-const pideAnticipo = (p: P) => !/^\s*croquetas?\b/i.test(texto(p.nombre, 80));
+const pideAnticipo = (p: P) => !/^\s*(croquetas?|alioli)\b/i.test(texto(p.nombre, 80));
 const masDias = (iso: string, d: number) => {
   const f = new Date(iso + "T12:00:00Z");
   f.setUTCDate(f.getUTCDate() + d);
