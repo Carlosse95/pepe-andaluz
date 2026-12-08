@@ -126,19 +126,31 @@ Deno.serve(async (req) => {
     soloUsuario = texto(d.solo_usuario, 60) || "nadie";
   }
 
+  // ---------- ¿Ya lo teníamos? ----------
+  // Si se fue la señal, la persona lo manda otra vez con el mismo número de
+  // intento: se le contesta que sí llegó, sin duplicarlo ni avisar de nuevo.
+  const intento = /^[0-9a-f-]{36}$/i.test(String(d.intento || "")) ? String(d.intento).toLowerCase() : "";
+  if (intento) {
+    const { data: ya, error: errYa } = await admin.from("pedidos_web").select("id, total:pedido->total").eq("pedido->>intento", intento).limit(1);
+    if (errYa) return responder({ error: "No pudimos recibir tu pedido. Intenta otra vez o escríbenos por WhatsApp." }, 503);
+    if (ya?.length) return responder(soloUsuario ? { ok: true, total: ya[0].total, id: ya[0].id, repetido: true } : { ok: true, total: ya[0].total });
+  }
+
   // ---------- Datos del cliente ----------
   const nombre = texto(d.nombre, 80);
-  const telefono = String(d.telefono || "").replace(/\D/g, "").slice(-10);
+  // 10 dígitos, o con la lada de México delante. Un número de otro país no se
+  // recorta: quedaba como el teléfono de otra persona.
+  const telefono = String(d.telefono || "").replace(/\D/g, "").replace(/^(?:521|044|045|52|01)(?=\d{10}$)/, "").slice(0, 20);
   const fecha = texto(d.fecha, 10);
   const hora = texto(d.hora, 5);
   const aDomicilio = d.entrega === "domicilio";
   const direccion = aDomicilio ? texto(d.direccion, 300) : "";
-  const ubicacion = aDomicilio ? texto(d.ubicacion, 300) : "";
-  const notasCliente = texto(d.notas, 500);
+  const ubicacion = aDomicilio ? texto(d.ubicacion, 1000) : "";
+  const notasCliente = texto(d.notas, 1000);
   const hoy = hoyMerida();
   const falta =
     nombre.split(" ").filter((x) => x.length > 1).length < 2 ? "Escribe tu nombre completo." :
-    telefono.length !== 10 ? "Revisa tu WhatsApp: deben ser 10 dígitos." :
+    telefono.length !== 10 ? "Revisa tu WhatsApp: deben ser 10 dígitos. Si tu número es de otro país, escríbenos por WhatsApp." :
     !/^\d{4}-\d{2}-\d{2}$/.test(fecha) || fecha < hoy || fecha > masDias(hoy, 180) ? "Revisa el día del pedido." :
     !/^([01]\d|2[0-3]):[0-5]\d$/.test(hora) ? "Revisa la hora del pedido." :
     hora < "09:00" || hora > "20:00" ? "Trabajamos de 9:00 a. m. a 8:00 p. m.: elige una hora en ese horario." :
@@ -168,22 +180,26 @@ Deno.serve(async (req) => {
   const platillos = (c.extras || []).filter(visible);
   const buscar = (lista: P[], id: unknown) => lista.find((x) => String(x.id) === String(id));
 
-  const entrada = Array.isArray(d.items) ? (d.items as P[]).slice(0, 40) : [];
+  const entrada = Array.isArray(d.items) ? (d.items as P[]) : [];
   if (!entrada.length) return responder({ error: "Tu pedido está vacío." }, 400);
+  if (entrada.length > 40) return responder({ error: "Es un pedido muy grande: mándanoslo por WhatsApp y con gusto lo vemos.", whatsapp: true }, 400);
   const items: P[] = [];
   for (const it of entrada) {
     if (it.tipo === "paella") {
       const p = buscar(paellas, it.id);
       const kg = numero(it.kg);
-      if (!p || kg < 1 || kg > 60 || (kg * 2) % 1 !== 0) return responder({ error: "Una paella del pedido ya no está disponible. Recarga la página." }, 409);
+      if (!p) return responder({ error: "Una paella de tu pedido ya no está disponible. Revisa tu pedido y envíalo otra vez.", cambio: true }, 409);
+      if (kg > 60) return responder({ error: "Para más de 60 kg de una paella, mándanos tu pedido por WhatsApp y con gusto lo vemos.", whatsapp: true }, 400);
+      if (kg < 1 || kg % 1 !== 0) return responder({ error: `Las paellas van por kilo entero: quita la ${texto(p.nombre, 80)} y agrégala otra vez.` }, 400);
       const precioKg = numero(p.precioKg);
       // Extras: el cliente elige cuántos de cada uno (desde el 21 nov 2026).
       // Una página vieja en caché no manda cantidad: entonces se cobra como
       // antes, uno por kilo, que es lo que esa persona vio.
       const extras: P[] = [];
-      for (const e of (Array.isArray(it.extras) ? (it.extras as P[]) : []).slice(0, 15)) {
+      for (const e of (Array.isArray(it.extras) ? (it.extras as P[]) : []).slice(0, 40)) {
         const x = buscar(extrasPaella, e.id);
-        if (!x) continue; // extra que ya no está a la venta: se omite
+        // Ya no está a la venta: se le dice. Antes se quitaba sin avisar.
+        if (!x) return responder({ error: "Un extra de tu paella ya no está disponible. Revisa tu pedido y envíalo otra vez.", cambio: true }, 409);
         const sinCantidad = e.cantidad === undefined || e.cantidad === null;
         const pedidos = sinCantidad ? kg : numero(e.cantidad);
         if (!sinCantidad && (pedidos < 1 || pedidos > 20 || pedidos % 1 !== 0)) {
@@ -200,7 +216,9 @@ Deno.serve(async (req) => {
     } else {
       const x = buscar(platillos, it.id);
       const cantidad = numero(it.cantidad);
-      if (!x || cantidad <= 0 || cantidad > 100 || cantidad % 1 !== 0) return responder({ error: "Un platillo del pedido ya no está disponible. Recarga la página." }, 409);
+      if (!x) return responder({ error: "Un platillo de tu pedido ya no está disponible. Revisa tu pedido y envíalo otra vez.", cambio: true }, 409);
+      if (cantidad > 100) return responder({ error: `Para más de 100 de ${texto(x.nombre, 80)}, mándanos tu pedido por WhatsApp y con gusto lo vemos.`, whatsapp: true }, 400);
+      if (cantidad <= 0 || cantidad % 1 !== 0) return responder({ error: `Revisa la cantidad de ${texto(x.nombre, 80)}.` }, 400);
       if (fecha === hoy && pideAnticipo(x)) return responder({ error: `${texto(x.nombre, 80)} se pide con un día de anticipación: elige otro día o quítalo del pedido.` }, 400);
       const precio = numero(x.precio);
       items.push({
@@ -211,6 +229,11 @@ Deno.serve(async (req) => {
     }
   }
   const total = items.reduce((a, it) => a + numero(it.subtotal), 0);
+  // La página manda el total que vio la persona. Si un precio cambió mientras
+  // tanto, se le avisa antes de recibirlo. (Una página vieja no lo manda.)
+  if (typeof d.visto === "number" && Math.abs(d.visto - total) > 0.5) {
+    return responder({ error: `Un precio cambió y el total ahora es ${pesos(total)}. Revisa tu pedido y, si estás de acuerdo, envíalo otra vez.`, cambio: true }, 409);
+  }
 
   // ---------- El pedido, con la misma forma que los de la app ----------
   const cliente = { id: uid(), nombre, telefono, direccion, ubicacion, createdAt: new Date().toISOString() };
@@ -221,7 +244,7 @@ Deno.serve(async (req) => {
     d.promos ? "Sí quiere recibir promociones." : "",
   ].filter(Boolean).join("\n");
   const pedido = {
-    id: uid(), origen: "web",
+    id: uid(), origen: "web", ...(intento ? { intento } : {}),
     clienteId: cliente.id, clienteNombre: nombre, clienteTelefono: telefono,
     items, total, fecha, hora,
     entrega: aDomicilio, direccion, ubicacion,
