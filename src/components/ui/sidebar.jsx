@@ -56,6 +56,9 @@ const SidebarProvider = React.forwardRef((
 ) => {
   const isMobile = useIsMobile()
   const [openMobile, setOpenMobile] = React.useState(false)
+  // Al desdoblar el teléfono el cajón se cierra; si no, al volver a doblarlo
+  // reaparecía abierto.
+  React.useEffect(() => { if (!isMobile) setOpenMobile(false) }, [isMobile])
 
   // This is the internal state of the sidebar.
   // We use openProp and setOpenProp for control from outside the component.

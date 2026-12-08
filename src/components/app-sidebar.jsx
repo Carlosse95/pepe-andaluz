@@ -47,7 +47,7 @@ export function AppSidebar({ secciones, vista, onIr, usuario, onPerfil, onCerrar
       onPointerLeave={(e) => { if (!isMobile && e.pointerType === "mouse" && !menuAbierto) setOpen(false); }}
       {...props}
     >
-      <SidebarHeader>
+      <SidebarHeader className={isMobile ? undefined : "h-[72px] justify-center"}>
         <SidebarMenu>
           <SidebarMenuItem>
             <SidebarMenuButton size="lg" tooltip="Pepe Andaluz" aria-label="Pepe Andaluz — ir a Hoy" onClick={ir(() => onIr("hoy"))} className="h-auto justify-center py-2 hover:bg-transparent active:bg-transparent group-data-[collapsible=icon]:!p-0">
@@ -65,7 +65,9 @@ export function AppSidebar({ secciones, vista, onIr, usuario, onPerfil, onCerrar
             pegados, el dedo caía en la sección de al lado), pero juntos
             arriba: repartidos en todo el alto se veía exagerado. */}
         <SidebarGroup>
-          <SidebarGroupLabel>Secciones</SidebarGroupLabel>
+          {/* En iPad y compu va sin título y con el logo en un alto fijo: al
+              abrirse la barra los íconos bajaban y el clic caía en otra sección. */}
+          {isMobile && <SidebarGroupLabel>Secciones</SidebarGroupLabel>}
           <SidebarMenu className={isMobile ? "gap-1.5" : undefined}>
             {secciones.map((s) => (
               <SidebarMenuItem key={s.key}>

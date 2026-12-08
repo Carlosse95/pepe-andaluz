@@ -13,6 +13,30 @@ export function seguirVistaVisible() {
   if (!vv) return;
   const raiz = document.documentElement;
   let tecladoAbierto = false;
+
+  // En el iPhone Duo abierto el teclado ocupa media pantalla y Safari no
+  // siempre sube la página: al tocar los kilos de un pedido, el número y sus
+  // botones − y + quedaban tapados y parecía que se habían trabado. Si el
+  // campo que se acaba de tocar quedó detrás del teclado, se sube la página lo
+  // justo para verlo. Solo al abrir el teclado o cambiar de campo, nunca
+  // mientras se escribe, para no mover la pantalla con cada letra. Las ventanas
+  // se acomodan solas con las variables de abajo.
+  let espera = 0;
+  const descubrirCampo = () => {
+    clearTimeout(espera);
+    espera = setTimeout(() => {
+      const campo = document.activeElement;
+      if (!tecladoAbierto || !campo?.matches?.("input, textarea")) return;
+      if (campo.closest("[role=dialog], [role=alertdialog], .af-modal-overlay")) return;
+      const caja = campo.getBoundingClientRect();
+      // 80: la barra de flechas y palomita que va encima del teclado.
+      const limite = vv.offsetTop + vv.height - 80;
+      const tapado = Math.min(caja.bottom - limite, caja.top - vv.offsetTop - 80);
+      if (tapado > 0) window.scrollBy(0, tapado);
+    }, 250);
+  };
+  document.addEventListener("focusin", descubrirCampo);
+
   const medir = () => {
     const abierto = vv.height < window.innerHeight - 120;
     // Solo con el teclado de pantalla abierto. Sin teclado, las ventanas usan
@@ -35,7 +59,9 @@ export function seguirVistaVisible() {
       const max = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
       window.scrollTo(window.scrollX, Math.min(window.scrollY, max));
     }
+    const seAbrio = abierto && !tecladoAbierto;
     tecladoAbierto = abierto;
+    if (seAbrio) descubrirCampo();
   };
   vv.addEventListener("resize", medir);
   vv.addEventListener("scroll", medir);

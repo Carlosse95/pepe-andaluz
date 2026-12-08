@@ -410,7 +410,8 @@ const nowHM = () => {
 const moneyFmt = new Intl.NumberFormat("es-MX", { style: "currency", currency: "MXN" });
 const money = (n) => moneyFmt.format(n || 0);
 
-const fmtKg = (kg) => (Number.isInteger(kg) ? kg : kg.toFixed(1)) + " kg";
+// Hasta dos decimales: con uno solo, 1.25 kg se leía "1.3 kg".
+const fmtKg = (kg) => Math.round((Number(kg) || 0) * 100) / 100 + " kg";
 
 // Cuánto se vendió, dicho con la MISMA palabra que usa el menú: si ahí dice
 // "frasco", aquí dice frascos; si dice "pieza", piezas. Así lo que se lee en
@@ -636,8 +637,10 @@ const vamosAlDomicilio = (obj) => !!obj.entrega || (!!obj.recogerPaellera && lle
 
 // IVA opcional (solo cuando el cliente lo pide, p. ej. facturación de eventos).
 const IVA_TASA = 0.16;
-const ivaDe = (obj) => (obj.iva ? (computeTotal(obj.items) + envioDe(obj) + recoleccionDe(obj)) * IVA_TASA : 0);
-const totalDe = (obj) => computeTotal(obj.items) + envioDe(obj) + recoleccionDe(obj) + ivaDe(obj);
+// En centavos cerrados: con fracciones, un pedido ya pagado seguía "debiendo"
+// $0.0008 y no dejaba sacar el recibo.
+const ivaDe = (obj) => (obj.iva ? redondear2((computeTotal(obj.items) + envioDe(obj) + recoleccionDe(obj)) * IVA_TASA) : 0);
+const totalDe = (obj) => redondear2(computeTotal(obj.items) + envioDe(obj) + recoleccionDe(obj) + ivaDe(obj));
 
 // Junta dos versiones de lo mismo que se editaron en aparatos distintos.
 //
@@ -2289,22 +2292,25 @@ function OpcionesPlatillo({ item, onCerrar, extrasDisponibles, cantidadDeExtra, 
 // Lee lo que se tecleó aceptando coma o punto. El teclado del iPhone en
 // español pone coma decimal: "7,5" kg se leía como 7 (parseFloat se detiene
 // en la coma) y el presupuesto salía "para 14 personas" en vez de 15. Una coma
-// con grupos de tres cifras ("1,500") sigue siendo de miles.
-const leerNumero = (texto) => {
+// con grupos de tres cifras ("1,500") sigue siendo de miles... menos en los
+// kilos (`enKilos`): ahí "1,250" es un kilo y cuarto, no mil doscientos.
+const leerNumero = (texto, enKilos) => {
   let t = String(texto ?? "").trim().replace(/\s+/g, "").replace(/\$/g, "");
   if (t.includes(",") && t.includes(".")) t = t.replace(/,/g, "");
-  else if (/^-?\d{1,3}(,\d{3})+$/.test(t)) t = t.replace(/,/g, "");
+  else if (!enKilos && /^-?\d{1,3}(,\d{3})+$/.test(t)) t = t.replace(/,/g, "");
   else t = t.replace(",", ".");
   return parseFloat(t);
 };
 
-function NumberField({ value, onChange, min, className, disabled, ...resto }) {
+// `enKilos`: se vale cualquier cantidad mayor a cero (medio kilo); el mínimo
+// solo entra si se dejó vacío o en cero.
+function NumberField({ value, onChange, min, className, disabled, enKilos, ...resto }) {
   const [text, setText] = useState(String(value));
   useEffect(() => { setText(String(value)); }, [value]);
 
   const commit = () => {
-    const v = leerNumero(text);
-    const limpio = Number.isNaN(v) ? (min != null ? min : 0) : (min != null ? Math.max(min, v) : v);
+    const v = leerNumero(text, enKilos);
+    const limpio = enKilos && v > 0 ? v : Number.isNaN(v) ? (min != null ? min : 0) : (min != null ? Math.max(min, v) : v);
     onChange(limpio);
     setText(String(limpio));
   };
@@ -2344,13 +2350,13 @@ function TextoField({ value, onChange, className, placeholder, list }) {
   );
 }
 
-function Stepper({ value, onChange, min = 1, step = 1 }) {
+function Stepper({ value, onChange, min = 1, step = 1, enKilos }) {
   return (
     <div className="flex items-center gap-2">
-      <button type="button" aria-label="Quitar uno" className="af-stepper-btn" onClick={() => onChange(Math.max(min, +(value - step).toFixed(2)))}>
+      <button type="button" aria-label="Quitar uno" className="af-stepper-btn" onClick={() => onChange(Math.max(Math.min(min, value), +(value - step).toFixed(2)))}>
         <CircleMinus size={18} />
       </button>
-      <NumberField value={value} min={min} className="af-stepper-input" onChange={onChange} />
+      <NumberField value={value} min={min} enKilos={enKilos} className="af-stepper-input" onChange={onChange} />
       <button type="button" aria-label="Agregar uno" className="af-stepper-btn" onClick={() => onChange(+(value + step).toFixed(2))}>
         <CirclePlus size={18} />
       </button>
@@ -2385,6 +2391,37 @@ function direccionesDelCliente(cliente, pedidos, excluirId) {
   agregar(cliente.ubicacion, cliente.direccion);
   return lista.slice(0, 4);
 }
+
+const mismoDato = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
+// Junta dos versiones que salieron de la misma base: gana lo que se cambió
+// "aquí", y lo que aquí no se tocó toma lo de "alla". Las listas se juntan
+// producto por producto (por id) y campo por campo.
+const juntarCambios = (base, aqui, alla) => {
+  if (mismoDato(aqui, base) || mismoDato(aqui, alla)) return alla;
+  if (mismoDato(alla, base)) return aqui;
+  const esLista = (x) => Array.isArray(x) && x.every((i) => i && typeof i === "object" && i.id);
+  if (esLista(base) && esLista(aqui) && esLista(alla)) {
+    const deBase = new Map(base.map((x) => [x.id, x]));
+    const deAlla = new Map(alla.map((x) => [x.id, x]));
+    const deAqui = new Set(aqui.map((x) => x.id));
+    return [
+      ...aqui
+        .filter((x) => deAlla.has(x.id) || !deBase.has(x.id) || !mismoDato(x, deBase.get(x.id)))
+        .map((x) => (deAlla.has(x.id) && deBase.has(x.id) ? juntarCambios(deBase.get(x.id), x, deAlla.get(x.id)) : x)),
+      ...alla.filter((x) => !deBase.has(x.id) && !deAqui.has(x.id)),
+    ];
+  }
+  const esObjeto = (x) => x && typeof x === "object" && !Array.isArray(x);
+  if (esObjeto(base) && esObjeto(aqui) && esObjeto(alla)) {
+    const r = {};
+    new Set([...Object.keys(alla), ...Object.keys(aqui)]).forEach((k) => {
+      const v = juntarCambios(base[k], aqui[k], alla[k]);
+      if (v !== undefined) r[k] = v;
+    });
+    return r;
+  }
+  return aqui;
+};
 
 // Switch de cada producto en Ajustes: si sale o no en la página web
 // (pepeandaluz.com). La página lee el menú en vivo (función menu-publico), así
@@ -2572,7 +2609,7 @@ function OrderCard({ pedido, onClick, showFecha, onCambiarEstado, onEnviarAvisoW
             href={`https://wa.me/${telWhatsApp(pedido.clienteTelefono)}?text=${encodeURIComponent(mensajeLlegue(pedido, mensajes))}`}
             target="_blank"
             rel="noopener noreferrer"
-            className={cn(badgeVariants({ variant: "plain" }), "af-chip-llegue")}
+            className={cn(badgeVariants({ variant: "plain" }), "af-chip-llegue af-chip-toque")}
             onClick={(e) => e.stopPropagation()}
             title="Avisarle al cliente que ya estás afuera"
           >
@@ -2590,7 +2627,7 @@ function OrderCard({ pedido, onClick, showFecha, onCambiarEstado, onEnviarAvisoW
           ) : (
             <button
               type="button"
-              className={cn(badgeVariants({ variant: "oro" }))}
+              className={cn(badgeVariants({ variant: "oro" }), "af-chip-toque")}
               onClick={(e) => { e.stopPropagation(); onEnviarAvisoWhatsApp(pedido, "resena"); }}
               title="Mandarle por WhatsApp el link para dejar una reseña en Google"
             >
@@ -2620,7 +2657,7 @@ function OrderCard({ pedido, onClick, showFecha, onCambiarEstado, onEnviarAvisoW
 
       <div className="flex items-center justify-between mt-2">
         <span className="af-total">{money(pedido.total)}</span>
-        {pedido.saldo > 0 && <span className="af-saldo">Saldo {money(pedido.saldo)}</span>}
+        {pedido.saldo >= 0.01 && <span className="af-saldo">Saldo {money(pedido.saldo)}</span>}
       </div>
     </Card>
   );
@@ -2762,6 +2799,13 @@ function MenuFlotante({ className = "", alto = 216, children, ...props }) {
     const destapadas = [];
     for (let el = ancla.parentElement; el && el !== document.body; el = el.parentElement) {
       if (el.classList.contains("af-card")) { destapadas.push([el, el.style.overflow]); el.style.overflow = "visible"; }
+    }
+    // Si la lista no flota sino que abre espacio en su renglón (los extras del
+    // catálogo), nada más se recorre la ventana hasta que se vea completa.
+    if (getComputedStyle(lista).position !== "absolute") {
+      lista.style.maxHeight = alto + "px";
+      lista.scrollIntoView({ block: "nearest" });
+      return () => { destapadas.forEach(([el, antes]) => { el.style.overflow = antes; }); };
     }
     const calcular = () => {
       const r = ancla.getBoundingClientRect();
@@ -3099,7 +3143,7 @@ function FichaPedidoWeb({ fila, ocupado, onCerrar, onAceptar, onRechazar }) {
                         ? `Paella ${it.paellaNombre} · ${fmtKg(it.kg)} (${fmtPersonas(it.kg)})`
                         : `${it.nombre} · ${esPorKg(it) ? fmtKg(it.cantidad) : "× " + it.cantidad}`}
                       {(it.extras || []).map((e) => (
-                        <span key={e.id} className="block text-muted-foreground">+ {e.nombre}</span>
+                        <span key={e.id} className="block text-muted-foreground">+ {e.nombre}{e.cantidad > 1 ? ` × ${e.cantidad}` : ""}</span>
                       ))}
                     </span>
                     <span className="shrink-0 tabular-nums">{money(it.subtotal)}</span>
@@ -3943,7 +3987,7 @@ function HoyView({ clientes, pedidosHoy, pedidos, config, nombre, onAbrir, onMar
                     </div>
                   </div>
                   <button
-                    className={cn(badgeVariants({ variant: "plain" }), "af-chip-wa-mini")}
+                    className={cn(badgeVariants({ variant: "plain" }), "af-chip-wa-mini af-chip-toque")}
                     onClick={() => onConfirmarTransferencia && onConfirmarTransferencia(pedido.id, abono.id)}
                   >
                     <CircleCheck size={12} /> Ya cayó
@@ -3980,7 +4024,7 @@ function HoyView({ clientes, pedidosHoy, pedidos, config, nombre, onAbrir, onMar
                   </button>
                   <div className="af-gasto-monto">{money(saldo)}</div>
                   <button
-                    className={cn(badgeVariants({ variant: "plain" }), "af-chip-wa-mini")}
+                    className={cn(badgeVariants({ variant: "plain" }), "af-chip-wa-mini af-chip-toque")}
                     onClick={() => onSaldarPedido && onSaldarPedido(pedido.id)}
                   >
                     <CircleCheck size={12} /> Ya me pagaron
@@ -4080,7 +4124,7 @@ function HoyView({ clientes, pedidosHoy, pedidos, config, nombre, onAbrir, onMar
                   </button>
                   <button
                     type="button"
-                    className={cn(badgeVariants({ variant: "oro" }))}
+                    className={cn(badgeVariants({ variant: "oro" }), "af-chip-toque")}
                     onClick={() => onEnviarAvisoWhatsApp(pedido, "resena")}
                     title="Mandarle por WhatsApp el link para dejar una reseña en Google"
                   >
@@ -4844,8 +4888,13 @@ function DeudasView({ deudas, onGuardar, showToast }) {
 /*  Vista: Buscar                                                         */
 /* ---------------------------------------------------------------------- */
 
+// Lo que se estaba viendo en Buscar y en Clientes: al abrir un pedido desde ahí
+// y regresar, se vuelve a lo mismo. Se olvida al entrar desde el menú.
+const LUGAR = { busqueda: "", cliente: null };
+
 function BuscarView({ pedidos, config, onAbrir, onCambiarEstado, onEnviarAvisoWhatsApp, avisosPendientes }) {
-  const [q, setQ] = useState("");
+  const [q, setQ] = useState(LUGAR.busqueda);
+  useEffect(() => { LUGAR.busqueda = q; }, [q]);
   const term = normNombre(q);
   // Los dígitos sueltos, para buscar por teléfono aunque se escriba con
   // espacios o guiones: antes "999 279" no encontraba nada porque el teléfono
@@ -4853,7 +4902,10 @@ function BuscarView({ pedidos, config, onAbrir, onCambiarEstado, onEnviarAvisoWh
   const soloNumeros = q.replace(/\D/g, "");
   // El folio tecleado, sin los ceros de adelante: el pedido #248 se escribía
   // "0248" antes, y así quedó en libretas y mensajes viejos.
-  const folioBuscado = soloNumeros.replace(/^0+/, "");
+  // Solo si lo tecleado es un número suelto: con "5 de octubre" el 5 sacaba
+  // todos los pedidos con un 5 en el folio.
+  const folioBuscado = /^#?\s*\d+$/.test(q.trim()) ? soloNumeros.replace(/^0+/, "") : "";
+  const hayLetrasONumeros = claveBusqueda(q).length > 0;
 
   const resultados =
     term.length === 0
@@ -4862,12 +4914,13 @@ function BuscarView({ pedidos, config, onAbrir, onCambiarEstado, onEnviarAvisoWh
           const enProductos = p.items.some((it) =>
             normNombre(it.tipo === "paella" ? it.paellaNombre : it.nombre).includes(term)
           );
-          const telPedido = (p.clienteTelefono || "").replace(/\D/g, "");
           return (
             normNombre(p.clienteNombre).includes(term) ||
-            (soloNumeros.length >= 3 && telPedido.includes(soloNumeros)) ||
+            // Igual que en Clientes: nombres salteados y teléfono con o sin 52.
+            (hayLetrasONumeros && clienteCoincide({ nombre: p.clienteNombre, telefono: p.clienteTelefono }, q)) ||
             p.fecha.includes(term) ||
-            normNombre(fmtDateHuman(p.fecha)).includes(term) ||
+            // Desde el principio de una palabra: "5 de octubre" no es "15 de octubre".
+            (" " + normNombre(fmtDateHuman(p.fecha))).includes(" " + term) ||
             // También por folio, que es como se refieren a un pedido concreto.
             // Se acepta con ceros adelante ("0248") porque así se veía antes y
             // así quedó escrito en libretas y mensajes viejos.
@@ -4932,9 +4985,12 @@ function BuscarView({ pedidos, config, onAbrir, onCambiarEstado, onEnviarAvisoWh
 
 function ClientesView({ clientes, pedidos, config, onAddCliente, onImportarClientes, onUpdateCliente, onEliminarCliente, onNuevoPedidoPara, onAbrirPedido, onMarcarDevuelta, onCambiarEstado, onEnviarAvisoWhatsApp, avisosPendientes }) {
   const [q, setQ] = useState("");
-  const [detalleId, setDetalleId] = useState(null);
+  const [detalleId, setDetalleId] = useState(LUGAR.cliente);
+  useEffect(() => { LUGAR.cliente = detalleId; }, [detalleId]);
   const [nuevo, setNuevo] = useState(false);
   const [form, setForm] = useState({ nombre: "", telefono: "", direccion: "", ubicacion: "", notas: "" });
+  // Qué falta corregir al editar la ficha, y con qué teléfono ya se avisó.
+  const [avisoFicha, setAvisoFicha] = useState(null);
   const [confirmDup, setConfirmDup] = useState(false);
   // El cliente que se está por borrar, con el resumen de lo que tiene abierto.
   // Se calcula al abrir el aviso, no al pintar la ficha: solo hace falta ahí.
@@ -4945,6 +5001,7 @@ function ClientesView({ clientes, pedidos, config, onAddCliente, onImportarClien
   const detalle = clientes.find((c) => c.id === detalleId) || null;
 
   useEffect(() => {
+    setAvisoFicha(null);
     if (detalle) {
       setForm({
         nombre: detalle.nombre,
@@ -5070,8 +5127,23 @@ function ClientesView({ clientes, pedidos, config, onAddCliente, onImportarClien
           <Textarea rows={2} value={form.notas} onChange={(e) => setForm({ ...form, notas: e.target.value })} />
         </div>
 
+        {avisoFicha && <div className="af-error"><TriangleAlert size={14} className="inline -mt-0.5 mr-1" />{avisoFicha.texto}</div>}
         <div className="flex gap-2 mb-2">
-          <Button variant="secondary" className="flex-1" onClick={() => onUpdateCliente({ ...detalle, ...form })}>
+          <Button
+            variant="secondary"
+            className="flex-1"
+            onClick={() => {
+              // Lo que se guarda aquí se copia a todos sus pedidos.
+              if (!form.nombre.trim()) { setAvisoFicha({ texto: "Falta el nombre del cliente." }); return; }
+              const mal = form.telefono !== (detalle.telefono || "") ? problemaDelTelefono(form.telefono, clientes, detalle.id) : null;
+              if (mal && avisoFicha?.telefono !== form.telefono) {
+                setAvisoFicha({ telefono: form.telefono, texto: `Revisa el teléfono: ${mal} Si así está bien, toca Guardar otra vez.` });
+                return;
+              }
+              setAvisoFicha(null);
+              onUpdateCliente({ ...detalle, ...form, nombre: form.nombre.trim() });
+            }}
+          >
             Guardar cambios
           </Button>
           <Button className="flex-1" onClick={() => onNuevoPedidoPara(detalle)}>
@@ -5311,7 +5383,7 @@ function ClientesView({ clientes, pedidos, config, onAddCliente, onImportarClien
                             buscar su número a otra pantalla. */}
                         {c.telefono && (
                           <button
-                            className={cn(badgeVariants({ variant: "plain" }), "af-chip-wa-mini inline-flex")}
+                            className={cn(badgeVariants({ variant: "plain" }), "af-chip-wa-mini af-chip-toque inline-flex")}
                             onClick={(e) => {
                               e.stopPropagation();
                               abrirWhatsApp(c.telefono, mensajeExtranamos(c, config?.mensajes));
@@ -6684,7 +6756,9 @@ function ComparativoView({ pedidos, historico }) {
   let soloLibreta = false;
   if (elegida) {
     const diasAntes = diasDePeriodo(periodo, elegida.inicio);
-    antes = resumenDias(porFecha, diasAntes, Math.min(hasta, diasAntes.length - 1));
+    // Completo aunque tenga más días que el de ahora: febrero contra enero
+    // se comía los días 29, 30 y 31 de enero.
+    antes = resumenDias(porFecha, diasAntes, diasAntes.length - 1);
     // Mes viejo sin pedidos en la app: se usa el total de la libreta (y solo
     // se puede comparar si el mes ya terminó; la libreta no dice por día).
     if (periodo === "mes" && !antes.hayPedidos && libretaDe(elegida.inicio)) {
@@ -6723,10 +6797,11 @@ function ComparativoView({ pedidos, historico }) {
     periodo === "semana"
       ? DIAS_CORTOS.map((d, i) => ({ x: d, esta: i <= hasta ? ahora.porDia[i] : null, antes: antes?.porDia?.length && i <= hasta ? antes.porDia[i] : null }))
       : periodo === "mes"
-        ? dias.map((f, i) => {
+        ? Array.from({ length: Math.max(dias.length, antes?.porDia?.length || 0) }, (_, i) => {
+            const hayAntes = i < (antes?.porDia?.length || 0);
             if (i <= hasta) acumA += ahora.porDia[i];
-            if (antes?.porDia?.length && i < antes.porDia.length && i <= hasta) acumB += antes.porDia[i];
-            return { x: String(i + 1), esta: i <= hasta ? acumA : null, antes: antes?.porDia?.length && i <= hasta && i < antes.porDia.length ? acumB : null };
+            if (hayAntes) acumB += antes.porDia[i];
+            return { x: String(i + 1), esta: i <= hasta ? acumA : null, antes: hayAntes ? acumB : null };
           })
         : [];
 
@@ -6946,6 +7021,7 @@ function ReportesView({ pedirGasto = 0, pedidos, historico, onGuardarHistorico, 
   const [nuevoGasto, setNuevoGasto] = useState({ fecha: todayISO(), categoria: CATEGORIAS_GASTO[0], descripcion: "", monto: 0 });
   const [subiendoTicket, setSubiendoTicket] = useState(false);
   const [leyendoTicket, setLeyendoTicket] = useState(false);
+  const turnoTicket = useRef(0);
   // La foto que se acaba de elegir, para verla en miniatura (vive solo en
   // este aparato; lo que se guarda es la ruta en Storage). Y si falló.
   const [vistaTicket, setVistaTicket] = useState(null);
@@ -7332,7 +7408,9 @@ function ReportesView({ pedirGasto = 0, pedidos, historico, onGuardarHistorico, 
   // El botón de Filtros del celular ya dice el mes: ese no se vuelve a contar.
   const filtrosSinMes = cuantosFiltros - (mesGasto !== mesPorDefecto && !hayRango ? 1 : 0);
   const limpiarFiltros = () => {
-    setFiltroAmbito("todos");
+    // La bolsa (negocio o casa) no es un filtro: se queda la que se estaba
+    // viendo. Solo si estaban las dos juntas se regresa a la de siempre.
+    setFiltroAmbito((a) => (a === "todos" ? "negocio" : a));
     setFiltroFactura("todos");
     setDiaGasto("");
     setFiltroCategoria("todos");
@@ -7490,6 +7568,9 @@ function ReportesView({ pedirGasto = 0, pedidos, historico, onGuardarHistorico, 
       // los días que trae el mes, que no son los mismos en febrero que en mayo.
       monto: f.porDia > 0 ? f.porDia * diasDelMes : f.monto,
       esFijo: true,
+      // De qué regla salió: sin esto, marcarlo "No, solo esta vez" decía que
+      // ya no se apuntaba pero la regla seguía viva.
+      fijoId: f.id,
     }));
     onGuardarGastos([...nuevos, ...gastos]);
     onGuardarConfig({
@@ -7653,6 +7734,8 @@ function ReportesView({ pedirGasto = 0, pedidos, historico, onGuardarHistorico, 
     // guardado en la nube falla, `persist` avisa aparte con su error.)
     showToast(g.meses ? `Guardado a ${g.meses.de} meses · ${money(g.monto)} al mes` : `Gasto guardado · ${money(g.monto)}`);
     setNuevoGasto({ fecha: todayISO(), categoria: CATEGORIAS_GASTO[0], descripcion: "", monto: 0, tienda: "", ticket: null, folio: null, folio2: null, ambito: "negocio" });
+    turnoTicket.current += 1;
+    setLeyendoTicket(false);
     setVistaTicket(null);
     setErrorTicket(false);
     setTiendaOtra(false);
@@ -7661,7 +7744,7 @@ function ReportesView({ pedirGasto = 0, pedidos, historico, onGuardarHistorico, 
   };
 
   const agregarGasto = () => {
-    if (!nuevoGasto.monto || nuevoGasto.monto <= 0) return;
+    if (!nuevoGasto.monto || nuevoGasto.monto <= 0) { showToast("Falta el monto del gasto.", "error"); return; }
     const g = {
       id: uid(),
       fecha: nuevoGasto.fecha,
@@ -7755,7 +7838,16 @@ function ReportesView({ pedirGasto = 0, pedidos, historico, onGuardarHistorico, 
     } else {
       // Solo se quita la regla que nació de este gasto; los gastos ya
       // registrados se quedan, que son historia de lo que sí se pagó.
-      const fuera = gasto.fijoId;
+      // Los que la app apuntó antes del 8 dic 2026 no dicen de qué regla
+      // salieron: se busca por su nombre, y solo si hay una sola que coincida.
+      const parecidas = fijos.filter((f) =>
+        normalizarNombreGasto(f.descripcion) === normalizarNombreGasto(gasto.descripcion) && ambitoDe(f) === ambitoDe(gasto));
+      const fuera = fijos.some((f) => f.id === gasto.fijoId) ? gasto.fijoId
+        : gasto.esFijo && !gasto.fijoId && parecidas.length === 1 ? parecidas[0].id : null;
+      if (!fuera && gasto.esFijo && !gasto.fijoId && parecidas.length > 1) {
+        showToast("Hay varios gastos fijos con ese nombre. Quítalo desde la lista de gastos fijos.", "error");
+        return;
+      }
       onGuardarConfig({
         ...config,
         gastosFijos: fuera ? fijos.filter((f) => f.id !== fuera) : fijos,
@@ -7880,7 +7972,7 @@ function ReportesView({ pedirGasto = 0, pedidos, historico, onGuardarHistorico, 
       if (it.tipo === "paella") {
         // Solo la paella en sí: los extras (langosta, chorizo) se cobran aparte
         // y tienen su propio costo, así no se ensucia el margen del platillo.
-        acumular("paella:" + it.paellaId, { volumen: it.kg || 0, ingreso: (it.kg || 0) * (it.precioKg || 0) }, mes);
+        acumular("paella:" + it.paellaId, { volumen: it.kg || 0, ingreso: aplicarPct((it.kg || 0) * (it.precioKg || 0), it.descuento) }, mes);
       } else if (it.tipo === "extra") {
         acumular("extra:" + it.extraId, { volumen: it.cantidad || 0, ingreso: it.subtotal || 0 }, mes);
       }
@@ -8179,6 +8271,8 @@ function ReportesView({ pedirGasto = 0, pedidos, historico, onGuardarHistorico, 
 
 
   // La foto del ticket: se sube a Storage y luego se lee para llenar el gasto.
+  // Cada formulario tiene su turno: si el gasto se guarda mientras todavía se
+  // lee la foto, lo leído ya no cae en el formulario del gasto siguiente.
   const alElegirTicket = async (e) => {
     const archivo = e.target.files && e.target.files[0];
     e.target.value = "";
@@ -8186,6 +8280,7 @@ function ReportesView({ pedirGasto = 0, pedidos, historico, onGuardarHistorico, 
     setVistaTicket((vieja) => { if (vieja) URL.revokeObjectURL(vieja); return URL.createObjectURL(archivo); });
     setErrorTicket(false);
     setSubiendoTicket(true);
+    const turno = ++turnoTicket.current;
     let ruta = null;
     try {
       ruta = await subirTicket(archivo);
@@ -8204,7 +8299,7 @@ function ReportesView({ pedirGasto = 0, pedidos, historico, onGuardarHistorico, 
     setLeyendoTicket(true);
     try {
       const leido = await leerTicket(ruta);
-      if (leido) {
+      if (leido && turno === turnoTicket.current) {
         setNuevoGasto((prev) => ({
           ...prev,
           tienda: (leido.tienda && nombreDeTienda(leido.tienda)) || prev.tienda,
@@ -8233,9 +8328,9 @@ function ReportesView({ pedirGasto = 0, pedidos, historico, onGuardarHistorico, 
         );
       }
     } catch (err) {
-      showToast(err.message || "No se pudo leer el ticket.", "error");
+      if (turno === turnoTicket.current) showToast(err.message || "No se pudo leer el ticket.", "error");
     }
-    setLeyendoTicket(false);
+    if (turno === turnoTicket.current) setLeyendoTicket(false);
   };
 
   // Aviso de lo que falta facturar y los meses: a la vista en iPad y compu;
@@ -8245,7 +8340,7 @@ function ReportesView({ pedirGasto = 0, pedidos, historico, onGuardarHistorico, 
           {pendientesFactura.length > 0 && (
             <button
               className="af-aviso-facturar"
-              onClick={() => { setFiltroFactura("pendiente"); setFiltroAmbito("todos"); setMesGasto("todos"); }}
+              onClick={() => { limpiarFiltros(); setFiltroFactura("pendiente"); setFiltroAmbito("todos"); setMesGasto("todos"); }}
             >
               <Receipt size={14} />
               {pendientesFactura.length} por facturar · {money(totalPorFacturar)}
@@ -9319,7 +9414,7 @@ function ReportesView({ pedirGasto = 0, pedidos, historico, onGuardarHistorico, 
             />
           </Field>
 
-          <Button className="af-gasto-guardar w-full" onClick={agregarGasto} disabled={!nuevoGasto.monto || (nuevoGasto.mesesOtro && !(nuevoGasto.meses > 1))}>Agregar gasto</Button>
+          <Button className="af-gasto-guardar w-full" onClick={agregarGasto} disabled={subiendoTicket || (nuevoGasto.mesesOtro && !(nuevoGasto.meses > 1))}>{subiendoTicket ? "Subiendo la foto…" : "Agregar gasto"}</Button>
                   </FieldGroup>
         </Card>
         )}
@@ -10112,22 +10207,15 @@ function ReportesView({ pedirGasto = 0, pedidos, historico, onGuardarHistorico, 
               </Field>
               <Field>
                 <FieldLabel>Descripción (opcional)</FieldLabel>
-                <Combobox
-                 
-                  value={nombresUsados.includes(gastoEditando.descripcion) ? gastoEditando.descripcion : "__otra__"}
-                  onChange={(e) => setGastoEditando({ ...gastoEditando, descripcion: e.target.value === "__otra__" ? "" : e.target.value })}
-                >
-                  <option value="__otra__">Escribirla…</option>
-                  {nombresUsados.map((x) => <option key={x} value={x}>{x}</option>)}
-                </Combobox>
-                {!nombresUsados.includes(gastoEditando.descripcion) && (
-                  <Input
-                    className="mt-2"
-                    placeholder="De qué fue"
-                    value={gastoEditando.descripcion || ""}
-                    onChange={(e) => setGastoEditando({ ...gastoEditando, descripcion: e.target.value })}
-                  />
-                )}
+                {/* Igual que al capturarlo: se escribe y ofrece los nombres ya usados.
+                    Con la lista desplegable, al teclear "Gasolina moto" el campo
+                    desaparecía en cuanto decía "Gasolina". */}
+                <CampoConSugerencias
+                  value={gastoEditando.descripcion}
+                  placeholder="De qué fue"
+                  sugerencias={nombresUsados}
+                  onChange={(descripcion) => setGastoEditando((prev) => ({ ...prev, descripcion }))}
+                />
               </Field>
               <Field>
                 <FieldLabel>Monto</FieldLabel>
@@ -10699,14 +10787,17 @@ function AjustesView({ seccion = "ajustes", config, onGuardarConfig, datosRespal
   // regresaba solo" al editar. Ahora solo se trae lo nuevo si no hay
   // cambios sin guardar (draft todavía coincide con el último config
   // conocido); si se está editando algo, no se toca hasta que se guarde.
-  const draftRef = useRef(draft);
-  useEffect(() => { draftRef.current = draft; }, [draft]);
   const configAnteriorRef = useRef(config);
   useEffect(() => {
-    const sinCambiosSinGuardar = JSON.stringify(draftRef.current) === JSON.stringify(configAnteriorRef.current);
+    const base = configAnteriorRef.current;
     configAnteriorRef.current = config;
-    if (sinCambiosSinGuardar) setDraft(config);
+    if (base === config) return;
+    // Con algo a medio escribir se junta: lo tocado aquí se queda y lo demás
+    // entra. Antes no entraba nada, y al guardar se regresaban las existencias
+    // que hubieran cambiado mientras tanto (por un pedido o en otro aparato).
+    setDraft((prev) => juntarCambios(base, prev, config));
   }, [config]);
+  const sinGuardar = draft !== config && !mismoDato(draft, config);
 
   // Borrar un producto pide confirmación: el bote está pegado al nombre y con
   // el dedo se le da sin querer. Perder un platillo obliga a recapturarlo con
@@ -12429,7 +12520,7 @@ function AjustesView({ seccion = "ajustes", config, onGuardarConfig, datosRespal
           administrador: se podía escribir el número y no había manera de
           dejarlo. Menú y Datos sí siguen siendo del administrador. */}
       {((tab === "inventario" && modoInv === "configurar") || (tab !== "inventario" && tab !== "datos" && tab !== "usuarios" && esAdmin)) && (
-        <Button className="w-full mt-5" onClick={guardar}>
+        <Button className={cn("w-full mt-5", sinGuardar && "af-guardar-pegado")} onClick={guardar}>
           {guardado ? <><CircleCheck size={16} className="inline mr-1" /> Guardado</> : "Guardar cambios"}
         </Button>
       )}
@@ -12718,7 +12809,7 @@ function ItemPickerModal({ config, onGuardarConfig, onAdd, onClose, fechaDelPedi
                         </div>
                         <div className="flex items-center gap-1">
                           {enCarrito ? (
-                            <Stepper value={enCarrito.cantidad} min={0} step={1} onChange={(v) => setCantidadCarrito(p, v)} />
+                            <Stepper value={enCarrito.cantidad} min={0} step={1} enKilos={esPorKg(p)} onChange={(v) => setCantidadCarrito(p, v)} />
                           ) : (
                             <>
                               <span className="af-total">{money(p.precio)}</span>
@@ -13479,6 +13570,7 @@ function NuevoPedidoView({ config, clientes, pedidos = [], form, setForm, onAddC
   const [guardarTrasCobro, setGuardarTrasCobro] = useState(false);
   useEffect(() => {
     if (!guardarTrasCobro) return;
+    cobroEntrando.current = false;
     setGuardarTrasCobro(false);
     onGuardar();
     // eslint-disable-next-line
@@ -13488,7 +13580,11 @@ function NuevoPedidoView({ config, clientes, pedidos = [], form, setForm, onAddC
   // se guardó como pagado sin que nadie lo cobrara, y la confirmación le salió
   // al cliente sin el número de cuenta (pedido 1252, 7 dic 2026).
   const [preguntarCobro, setPreguntarCobro] = useState(false);
+  // Con dos toques seguidos el cobro entraba dos veces.
+  const cobroEntrando = useRef(false);
   const guardarConCobro = () => {
+    if (cobroEntrando.current) return;
+    cobroEntrando.current = true;
     agregarAbono();
     setGuardarTrasCobro(true);
   };
@@ -13660,7 +13756,16 @@ function NuevoPedidoView({ config, clientes, pedidos = [], form, setForm, onAddC
             </div>
             <Button variant="link" size="auto"
              
-              onClick={() => setForm((prev) => ({ ...prev, clienteId: null, clienteNombre: "", clienteTelefono: "", clienteDireccion: "", clienteUbicacion: "" }))}
+              onClick={() => setForm((prev) => {
+                // La dirección se va con su cliente: si no, el pedido del nuevo
+                // se guardaba con la del anterior. Una escrita a mano se queda.
+                const u = (prev.ubicacion || "").trim(), d = (prev.direccion || "").trim();
+                const eraSuya = direccionesGuardadas.some((x) => (u ? x.ubicacion === u : x.direccion === d));
+                return {
+                  ...prev, clienteId: null, clienteNombre: "", clienteTelefono: "", clienteDireccion: "", clienteUbicacion: "",
+                  ...(eraSuya ? { ubicacion: "", direccion: "" } : {}),
+                };
+              })}
             >
               Cambiar
             </Button>
@@ -13816,6 +13921,7 @@ function NuevoPedidoView({ config, clientes, pedidos = [], form, setForm, onAddC
                         value={esPaella ? it.kg : it.cantidad}
                         min={1}
                         step={1}
+                        enKilos={porKg}
                         onChange={(v) => (esPaella ? updateKg(it.id, v) : updateCantidad(it.id, v))}
                       />
                       <span className="text-xs text-muted-foreground">{porKg ? "kg" : "pzas"}</span>
@@ -13845,7 +13951,7 @@ function NuevoPedidoView({ config, clientes, pedidos = [], form, setForm, onAddC
         <OpcionesPlatillo
           item={form.items.find((x) => x.id === opcionesDe) || null}
           onCerrar={() => setOpcionesDe(null)}
-          extrasDisponibles={config.extrasPaella || []}
+          extrasDisponibles={(config.extrasPaella || []).map((e) => ({ ...e, precio: precioVigente(e, form.fecha) }))}
           cantidadDeExtra={cantidadDeExtra}
           onCambiarExtra={cambiarExtraDesdeMenu}
           onPaellera={updateEnPaellera}
@@ -14162,7 +14268,7 @@ function NuevoPedidoView({ config, clientes, pedidos = [], form, setForm, onAddC
         <>
           {/* El recibo solo aparece cuando ya no debe nada: es lo que el
               cliente pide "de comprobante" al terminar de pagar. */}
-          {editando && form.items.length > 0 && pagadoNum > 0 && pagadoNum >= total && (
+          {editando && form.items.length > 0 && pagadoNum > 0 && pagadoNum >= total - 0.005 && (
             <Button variant="secondary" className="w-full mt-2" onClick={async () => entregarPDF(await construirPDF(form, "recibo", config), nombreArchivoPDF(form, "recibo"))}>
               <Download size={16} className="inline mr-1" /> Recibo de pagado (PDF)
             </Button>
@@ -14400,7 +14506,8 @@ export default function App() {
     // id = el texto: si sale el mismo aviso varias veces seguidas, se
     // reemplaza en lugar de apilarse uno encima de otro.
     if (tipo === "error") toast.error(msg, { id: "err:" + msg, duration: 5000 });
-    else toast.success(msg, { id: "ok:" + msg, duration: 2500 });
+    // El toque pasa de largo: en el celular tapaba la flecha de regresar.
+    else toast.success(msg, { id: "ok:" + msg, duration: 2500, style: { pointerEvents: "none" } });
   };
 
 
@@ -15918,7 +16025,29 @@ export default function App() {
     nav.scrollTo({ left: Math.max(0, centro) });
   }, [view]);
 
-  irAVistaRef.current = (v) => irAVista(v);
+  // Tocar un aviso (o la notificación) a media captura: si hay algo sin
+  // guardar se pregunta. Antes abría el otro pedido encima, se perdía lo
+  // escrito y la flecha de regresar ya no llevaba a ningún lado.
+  const [salidaPendiente, setSalidaPendiente] = useState(null);
+  const formAlAbrir = useRef(null);
+  const yaSeGuardo = useRef(false);
+  useEffect(() => {
+    formAlAbrir.current = view === "nuevo" ? JSON.stringify(form) : null;
+    yaSeGuardo.current = false;
+    // eslint-disable-next-line
+  }, [view, form.pedidoId]);
+  // Primero se cierra el formulario y, ya cerrado, se abre lo del aviso.
+  const salirDelFormY = (accion) => { cancelarForm(); setTimeout(accion, 50); };
+  const desdeAviso = (accion) => {
+    if (view !== "nuevo") { accion(); return; }
+    // Un pedido de la página en revisión todavía no está en la lista.
+    if (webEnRevision.current || JSON.stringify(form) !== formAlAbrir.current) setSalidaPendiente(() => accion);
+    else salirDelFormY(accion);
+  };
+  const irAVistaAhora = useRef(null);
+  const irAEditarAhora = useRef(null);
+  irAVistaAhora.current = (v) => irAVista(v);
+  irAVistaRef.current = (v) => desdeAviso(() => irAVistaAhora.current(v));
   const irAVista = (v) => {
     setError("");
     // Salir del formulario por la barra de arriba también cuenta como dejarlo:
@@ -15931,6 +16060,9 @@ export default function App() {
       window.scrollTo({ top: 0, behavior: "smooth" });
       return;
     }
+    LUGAR.busqueda = "";
+    LUGAR.cliente = null;
+    lugarAntes.current = 0;
     setView(v);
     // Al cambiar de pestaña también se empieza desde arriba, en vez de heredar
     // el desplazamiento de la pantalla anterior.
@@ -15955,7 +16087,7 @@ export default function App() {
     }
     setForm(base);
     setFormModo("pedido");
-    setFormOrigen(view);
+    setFormOrigen(view === "nuevo" ? formOrigen : view);
     setError("");
     setView("nuevo");
   };
@@ -15973,7 +16105,7 @@ export default function App() {
     }
     setForm(base);
     setFormModo("presupuesto");
-    setFormOrigen(view);
+    setFormOrigen(view === "nuevo" ? formOrigen : view);
     setError("");
     setView("nuevo");
   };
@@ -16062,12 +16194,13 @@ export default function App() {
       createdAt: pedido.createdAt,
     });
     setFormModo("pedido");
-    setFormOrigen(view);
+    setFormOrigen(view === "nuevo" ? formOrigen : view);
     setError("");
     setView("nuevo");
   };
 
-  irAEditarRef.current = irAEditar;
+  irAEditarAhora.current = irAEditar;
+  irAEditarRef.current = (p) => desdeAviso(() => irAEditarAhora.current(p));
 
   const refrescarWebRecientes = () => listarPedidosWebRecientes().then(setPedidosWebRecientes).catch(() => {});
   useEffect(() => {
@@ -16204,10 +16337,28 @@ export default function App() {
       presupuestoPedidoId: presupuesto.pedidoId || null,
     });
     setFormModo("presupuesto");
-    setFormOrigen(view);
+    setFormOrigen(view === "nuevo" ? formOrigen : view);
     setError("");
     setView("nuevo");
   };
+
+  // El presupuesto tal como se guardó (se sigue viendo después de guardarlo).
+  const formGuardado = useRef(null);
+  // El formulario empieza arriba, y al salir la lista vuelve a donde estaba.
+  const lugarAntes = useRef(0);
+  const vistaPintada = useRef(view);
+  useEffect(() => {
+    const apuntar = () => { if (vistaPintada.current !== "nuevo") lugarAntes.current = window.scrollY; };
+    window.addEventListener("scroll", apuntar, { passive: true });
+    return () => window.removeEventListener("scroll", apuntar);
+  }, []);
+  useLayoutEffect(() => {
+    const antes = vistaPintada.current;
+    vistaPintada.current = view;
+    if (view === "nuevo" && antes !== "nuevo") window.scrollTo(0, 0);
+    else if (antes === "nuevo" && view === formOrigen) window.scrollTo(0, lugarAntes.current);
+    // eslint-disable-next-line
+  }, [view]);
 
   const cancelarForm = () => { olvidarBorrador(); setView(formOrigen); setError(""); };
 
@@ -16226,6 +16377,7 @@ export default function App() {
     // volver preguntaría por un borrador que nunca existió.
     const vacio = !form.clienteId && !(form.items || []).length && !(form.notas || "").trim();
     if (vacio) return;
+    if (formGuardado.current && formGuardado.current === JSON.stringify(form)) { olvidarBorrador(); return; }
     try {
       window.localStorage.setItem(
         BORRADOR,
@@ -16267,10 +16419,14 @@ export default function App() {
     }
     setFaltaHechas(null);
 
+    // Dos toques muy seguidos en Guardar creaban dos pedidos iguales.
+    if (yaSeGuardo.current) return;
+    yaSeGuardo.current = true;
+
     const total = totalDe(form);
     const abonos = form.abonos || [];
     const pagado = sumaAbonos(abonos);
-    const saldo = Math.max(total - pagado, 0);
+    const saldo = Math.max(redondear2(total - pagado), 0);
 
     const pedidoObj = {
       id: form.pedidoId || uid(),
@@ -16454,6 +16610,10 @@ export default function App() {
     }
     marcarBorrados("pedidos", [form.pedidoId]);
     guardarPedidos(pedidos.filter((p) => p.id !== form.pedidoId));
+    // Si salió de un presupuesto, ese se puede volver a convertir.
+    if (form.pedidoId && presupuestos.some((x) => x.pedidoId === form.pedidoId)) {
+      guardarPresupuestos(presupuestos.map((x) => (x.pedidoId === form.pedidoId ? { ...x, convertido: false, pedidoId: null } : x)));
+    }
     olvidarBorrador();
     setView(formOrigen);
     showToast("Pedido eliminado");
@@ -16505,7 +16665,12 @@ export default function App() {
       : [presupuestoObj, ...presupuestos];
 
     guardarPresupuestos(nuevaLista);
-    setForm((prev) => ({ ...prev, pedidoId: presupuestoObj.id, folio: presupuestoObj.folio, createdAt: presupuestoObj.createdAt }));
+    const yaGuardado = { ...form, pedidoId: presupuestoObj.id, folio: presupuestoObj.folio, createdAt: presupuestoObj.createdAt };
+    setForm(yaGuardado);
+    // Ya está guardado: que al recargar no pregunte por algo "a medias".
+    formGuardado.current = JSON.stringify(yaGuardado);
+    formAlAbrir.current = formGuardado.current;
+    olvidarBorrador();
     setError("");
     showToast(existente ? "Presupuesto actualizado" : `Presupuesto ${fmtFolio(presupuestoObj.folio, "P-")} guardado`);
     return presupuestoObj;
@@ -16748,7 +16913,10 @@ export default function App() {
     if (min < 60) return `hace ${min} min`;
     const h = Math.round(min / 60);
     if (h < 24) return `hace ${h} h`;
-    return fmtDateHuman(iso.slice(0, 10));
+    // El día de aquí, no el de Londres: lo hecho después de las 6 pm salía
+    // con la fecha del día siguiente.
+    const d = new Date(iso);
+    return fmtDateHuman(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`);
   };
   const campana = (
     <div className="af-campana">
@@ -17054,6 +17222,22 @@ export default function App() {
         </AlertDialog>
       )}
 
+      <AlertDialog open={!!salidaPendiente && view === "nuevo"} onOpenChange={(abierto) => { if (!abierto) setSalidaPendiente(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogMedia tono="aviso"><StickyNote /></AlertDialogMedia>
+            <AlertDialogTitle>Tienes algo sin guardar</AlertDialogTitle>
+            <AlertDialogDescription>
+              Si abres el aviso, se pierde lo que cambiaste{form.clienteNombre ? <> en lo de <strong className="text-foreground">{form.clienteNombre}</strong></> : " aquí"}.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel onClick={() => salirDelFormY(salidaPendiente)}>Salir sin guardar</AlertDialogCancel>
+            <AlertDialogAction>Seguir aquí</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
       {borradorPendiente && view !== "nuevo" && (
         <AlertDialog open onOpenChange={() => {}}>
           <AlertDialogContent onEscapeKeyDown={(e) => e.preventDefault()}>
@@ -17075,7 +17259,7 @@ export default function App() {
                 onClick={() => {
                   setForm(borradorPendiente.form);
                   setFormModo(borradorPendiente.modo || "pedido");
-                  setFormOrigen(borradorPendiente.origen || "hoy");
+                  setFormOrigen(borradorPendiente.origen && borradorPendiente.origen !== "nuevo" ? borradorPendiente.origen : "hoy");
                   setBorradorPendiente(null);
                   setError("");
                   setView("nuevo");
@@ -17620,6 +17804,9 @@ const AZAFRAN_CSS = `
 .af-confirmar-row:last-child { border-bottom: none; }
 .af-confirmar-nombre { font-weight: 700; font-size: var(--text-sm); color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+/* Se ven chicos, pero el dedo les atina: el área de toque es más alta. */
+.af-chip-toque { position: relative; overflow: visible; }
+.af-chip-toque::after { content: ""; position: absolute; inset: -10px -4px; }
 .af-chip-wa-mini { background: color-mix(in srgb, #25D366 18%, transparent); color: hsl(var(--exito-fuerte)); font-weight: 700; border: none; cursor: pointer; gap: 4px; }
 
 .af-fab { position: absolute; bottom: 78px; right: 20px; background: var(--wine); color: white; width: 54px; height: 54px; border-radius: 50%; display: flex; align-items: center; justify-content: center; border: none; box-shadow: 0 6px 16px rgba(193,66,31,0.35); z-index: 10; transition: transform 0.18s ease, box-shadow 0.18s ease; cursor: pointer; }
@@ -17809,7 +17996,7 @@ input[type="date"]::-webkit-date-and-time-value { text-align: left; min-height: 
 
 /* Extras de paella dentro del pedido */
 .af-extra-line { display: inline-flex; align-items: center; gap: 4px; font-size: var(--text-xs); color: var(--olive); font-weight: 600; background: var(--olive-soft); border-radius: var(--radius-full); padding: 2px 8px 2px 12px; margin: 4px 8px 0 0; }
-.af-extra-mini-btn { width: 20px; height: 20px; border-radius: 50%; border: 1px solid rgba(91,112,82,0.35); background: var(--surface); color: var(--olive); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex-shrink: 0; padding: 0; }
+.af-extra-mini-btn { width: 28px; height: 28px; border-radius: 50%; border: 1px solid rgba(91,112,82,0.35); background: var(--surface); color: var(--olive); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex-shrink: 0; padding: 0; }
 .af-extra-wrap { position: relative; display: inline-block; }
 .af-extra-btn { font-size: var(--text-xs); padding: 4px 0; }
 .af-extra-menu { position: absolute; left: 0; top: 100%; min-width: 210px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-md); box-shadow: 0 10px 24px -8px rgb(0 0 0 / 0.3); overflow: hidden; }
@@ -17817,13 +18004,14 @@ input[type="date"]::-webkit-date-and-time-value { text-align: left; min-height: 
 .af-extra-menu-item:last-child { border-bottom: none; }
 /* El menú de extras se queda abierto mientras se ponen: cada renglón trae su
    cuenta y sus más/menos, siempre en el mismo lugar. */
-.af-extra-menu-item { align-items: center; cursor: default; }
+.af-extra-menu-item { align-items: center; cursor: default; gap: 8px; }
+.af-extra-menu-item .af-extra-mini-btn { width: 36px; height: 36px; }
 .af-extra-menu-nombre { flex: 1; min-width: 0; }
 .af-extra-menu-item.puesto { background: var(--olive-soft); color: var(--olive); }
 .af-extra-menu-cuenta { min-width: 18px; text-align: center; font-variant-numeric: tabular-nums; }
 .af-extra-mini-btn:disabled { opacity: .35; }
 .af-extra-menu-listo {
-  width: 100%; padding: 8px; font-size: var(--text-sm); font-weight: 700;
+  position: sticky; bottom: 0; width: 100%; padding: 12px; font-size: var(--text-sm); font-weight: 700;
   color: var(--brand, hsl(var(--foreground))); background: var(--fondo, hsl(var(--background))); border: none;
 }
 .af-item-nota { display: flex; align-items: flex-start; gap: 4px; font-size: var(--text-xs); color: var(--wine); font-style: italic; margin-top: 4px; cursor: pointer; line-height: 1.4; }
@@ -18165,6 +18353,9 @@ input[type="date"]::-webkit-date-and-time-value { text-align: left; min-height: 
    si no, tapaba el campo cuando quedaba abajo de la pantalla. */
 body:has(input:focus, textarea:focus) .af-fab { opacity: 0; pointer-events: none; transform: scale(0.8); }
 .af-fab { transition: opacity .15s ease, transform .15s ease; }
+/* Con cambios sin guardar, "Guardar cambios" se queda a la vista abajo: si no,
+   quedaba fuera de la pantalla y al salir se perdía lo movido. */
+.af-guardar-pegado { position: sticky; bottom: calc(24px + env(safe-area-inset-bottom)); z-index: 30; width: calc(100% - 72px); box-shadow: 0 6px 16px hsl(var(--higo) / 0.25); }
 .af-fab { position: fixed; right: 20px; bottom: calc(20px + env(safe-area-inset-bottom)); z-index: 40; width: 56px; height: 56px; border-radius: 999px; }
 /* "Liquid glass" de Apple hecho con CSS: vidrio translúcido que desenfoca y
    satura lo de atrás, orilla clara, brillo arriba y sombra suave. Las
