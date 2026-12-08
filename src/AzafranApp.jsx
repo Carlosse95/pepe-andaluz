@@ -13634,6 +13634,15 @@ function NuevoPedidoView({ config, clientes, pedidos = [], form, setForm, onAddC
     }
     onGuardar();
   };
+  // ¿Lo cobrado que se ve en pantalla ya está guardado? El recibo salía de la
+  // pantalla aunque el pago no se hubiera guardado: el cliente se quedaba con
+  // su recibo y el pedido seguía debiendo (pedido 1133, 8 dic 2026).
+  const cobroGuardado = () => {
+    const guardado = pedidos.find((p) => p.id === form.pedidoId);
+    if (!guardado) return false;
+    const pagos = (lista) => (lista || []).map((a) => `${a.id}|${parseFloat(a.monto) || 0}|${a.metodo}`).join();
+    return pagos(guardado.abonos) === pagos(form.abonos) && Math.abs((guardado.total || 0) - total) < 0.01;
+  };
   const quitarAbono = (abonoId) => {
     setForm((prev) => ({ ...prev, abonos: (prev.abonos || []).filter((a) => a.id !== abonoId) }));
   };
@@ -14299,9 +14308,15 @@ function NuevoPedidoView({ config, clientes, pedidos = [], form, setForm, onAddC
           {/* El recibo solo aparece cuando ya no debe nada: es lo que el
               cliente pide "de comprobante" al terminar de pagar. */}
           {editando && form.items.length > 0 && pagadoNum > 0 && pagadoNum >= total - 0.005 && (
-            <Button variant="secondary" className="w-full mt-2" onClick={async () => entregarPDF(await construirPDF(form, "recibo", config), nombreArchivoPDF(form, "recibo"))}>
-              <Download size={16} className="inline mr-1" /> Recibo de pagado (PDF)
-            </Button>
+            cobroGuardado() ? (
+              <Button variant="secondary" className="w-full mt-2" onClick={async () => entregarPDF(await construirPDF(form, "recibo", config), nombreArchivoPDF(form, "recibo"))}>
+                <Download size={16} className="inline mr-1" /> Recibo de pagado (PDF)
+              </Button>
+            ) : (
+              <Button variant="secondary" className="w-full mt-2" onClick={() => onGuardar({ conRecibo: true })}>
+                <Receipt size={16} className="inline mr-1" /> Guardar el pago y mandar recibo
+              </Button>
+            )
           )}
           {/* Aquí estaba "Enviar resumen por WhatsApp". Se quitó: hacía lo
               mismo que guardar. Al guardar, la app ya ofrece el mensaje que
@@ -16587,7 +16602,10 @@ export default function App() {
     const abonoNuevo = anteriorPedido ? pagado - (anteriorPedido.pagado || 0) : 0;
     const viejo = esPedidoViejo(pedidoObj.fecha);
     if (pedidoObj.clienteTelefono) {
-      if (viejo && abonoNuevo > 0) {
+      if (opciones?.conRecibo === true && pagado > 0) {
+        // Pidió el recibo con el pago sin guardar: ya guardado, se le ofrece.
+        setAvisoModal({ pedido: pedidoObj, tipo: "pago", abono: abonoNuevo > 0 ? abonoNuevo : pagado });
+      } else if (viejo && abonoNuevo > 0) {
         setAvisoModal({ pedido: pedidoObj, tipo: "pago", abono: abonoNuevo });
       } else if (viejo) {
         /* nada: es historia, no hay a quién avisarle */
