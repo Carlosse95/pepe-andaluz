@@ -13483,10 +13483,27 @@ function NuevoPedidoView({ config, clientes, pedidos = [], form, setForm, onAddC
     onGuardar();
     // eslint-disable-next-line
   }, [guardarTrasCobro]);
+  // Pero la cajita se abre con el saldo ya puesto. Si nadie cambió ese monto,
+  // no se sabe si de verdad pagaron: se pregunta. Sin esto, un pedido de $7,000
+  // se guardó como pagado sin que nadie lo cobrara, y la confirmación le salió
+  // al cliente sin el número de cuenta (pedido 1252, 7 dic 2026).
+  const [preguntarCobro, setPreguntarCobro] = useState(false);
+  const guardarConCobro = () => {
+    agregarAbono();
+    setGuardarTrasCobro(true);
+  };
+  const guardarSinCobro = () => {
+    setAbonoDraft({ monto: 0, metodo: "efectivo" });
+    setMostrarOtroMetodo(false);
+    setMostrarAbono(false);
+    onGuardar();
+  };
   const guardar = () => {
-    if (modo === "pedido" && mostrarAbono && (parseFloat(abonoDraft.monto) || 0) > 0) {
-      agregarAbono();
-      setGuardarTrasCobro(true);
+    // La cajita solo se ve mientras haya saldo; si ya no se ve, no cuenta.
+    const monto = parseFloat(abonoDraft.monto) || 0;
+    if (modo === "pedido" && mostrarAbono && saldo > 0.5 && monto > 0) {
+      if (monto === abonoDraft.sugerido) setPreguntarCobro(true);
+      else guardarConCobro();
       return;
     }
     onGuardar();
@@ -14031,7 +14048,7 @@ function NuevoPedidoView({ config, clientes, pedidos = [], form, setForm, onAddC
                     <Button variant="exito" className="flex-1 basis-32" onClick={marcarPagadoCompleto}>
                       <Wallet size={16} /> Todo en efectivo
                     </Button>
-                    <Button variant="secondary" className="flex-1 basis-32" onClick={() => { setAbonoDraft({ monto: saldo, metodo: "efectivo" }); setMostrarAbono(true); }}>
+                    <Button variant="secondary" className="flex-1 basis-32" onClick={() => { setAbonoDraft({ monto: saldo, sugerido: saldo, metodo: "efectivo" }); setMostrarAbono(true); }}>
                       Registrar cobro
                     </Button>
                   </div>
@@ -14159,6 +14176,21 @@ function NuevoPedidoView({ config, clientes, pedidos = [], form, setForm, onAddC
           <Button className="w-full mt-2" onClick={guardar}>
             {editando ? "Guardar cambios" : "Guardar pedido"}
           </Button>
+          <AlertDialog open={preguntarCobro} onOpenChange={setPreguntarCobro}>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogMedia><Wallet /></AlertDialogMedia>
+                <AlertDialogTitle>¿Ya te pagaron {money(parseFloat(abonoDraft.monto) || 0)}?</AlertDialogTitle>
+                <AlertDialogDescription>
+                  Dejaste abierto el cobro ({(METODO_PAGO_LABEL[abonoDraft.metodo] || abonoDraft.metodo).toLowerCase()}). Si todavía no te pagan, el pedido se guarda sin ese cobro.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel onClick={guardarSinCobro}>Todavía no</AlertDialogCancel>
+                <AlertDialogAction onClick={guardarConCobro}>Sí, ya pagó</AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
 
           {editando && (
             <>
