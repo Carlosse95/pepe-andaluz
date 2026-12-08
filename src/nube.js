@@ -465,6 +465,9 @@ export const marcarPedidoWeb = async (id, estado, userId) => {
   let q = supabase.from("pedidos_web").update(cambios).eq("id", id);
   // Rechazar: solo si nadie lo está aceptando ahora mismo. Uno que se quedó
   // "aceptando" más de 30 min (aparato cerrado a la mitad) sí se puede.
+  // Devolverlo a "Por aceptar": solo si sigue apartado. Uno que ya aceptó otro
+  // aparato no se regresa.
+  if (estado === "nuevo") q = q.eq("estado", "aceptando");
   if (estado === "rechazado") {
     const hace2min = new Date(Date.now() - 30 * 60000).toISOString(); // 30 min: lo que tarda revisarlo con el cliente
     q = q.or(`estado.eq.nuevo,and(estado.eq.aceptando,resuelto_at.lt.${hace2min})`);

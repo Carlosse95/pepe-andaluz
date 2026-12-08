@@ -745,6 +745,14 @@ const resumenProductos = (items) => {
     .join(" · ");
 };
 
+// Lo que falta por pagar. UNA sola regla en toda la app: hasta 50 centavos de
+// diferencia cuenta como pagado (antes cada pantalla tenía su tolerancia y un
+// pedido salía "pagado" en un lado y "debiendo" en otro).
+const saldoDe = (total, pagado) => {
+  const falta = redondear2((parseFloat(total) || 0) - (parseFloat(pagado) || 0));
+  return falta > 0.5 ? falta : 0;
+};
+
 const estadoPagoDe = (pagado, total) => {
   if (pagado <= 0) return "pendiente";
   if (pagado >= total - 0.5) return "pagado";
@@ -874,12 +882,12 @@ const mensajeWhatsApp = (datos, modo, pago, mensajes, local) => {
     const pagado = sumaAbonos(datos.abonos);
     if (pagado > 0) {
       lineas.push(`Anticipo recibido: ${money(pagado)}`);
-      lineas.push(`Saldo pendiente: ${money(Math.max(total - pagado, 0))}`);
+      lineas.push(`Saldo pendiente: ${money(saldoDe(total, pagado))}`);
     }
   }
   // Datos de pago: solo si están configurados y todavía hay algo por cobrar.
   const pagadoYa = sumaAbonos(datos.abonos);
-  if (pago && (pago.clabe || "").trim() && pagadoYa < total) {
+  if (pago && (pago.clabe || "").trim() && saldoDe(total, pagadoYa) > 0) {
     lineas.push("");
     lineas.push(...bloqueDatosBancarios(pago));
     lineas.push("");
@@ -887,7 +895,9 @@ const mensajeWhatsApp = (datos, modo, pago, mensajes, local) => {
     // ofrecía pagar todo al final, pero con clientes nuevos a los que no se
     // conoce eso deja a Pepe cocinando por su cuenta y riesgo. El RESTO sí es
     // libre: en efectivo o por transferencia, al momento de la entrega.
-    lineas.push(
+    // A quien ya dio algo no se le vuelve a pedir el anticipo.
+    if (pagadoYa > 0) lineas.push(`El resto lo puede pagar ${datos.entrega ? "al recibirlo" : "al recogerlo"}, en efectivo o por transferencia, como le acomode.`);
+    else lineas.push(
       `Para apartar su pedido le pedimos el *50% de anticipo* por transferencia. El resto lo paga ${datos.entrega ? "al recibirlo" : "al recogerlo"}, en efectivo o por transferencia, como le acomode.`
     );
   }
@@ -966,7 +976,7 @@ const bloqueDatosBancarios = (pago) => {
 const bloqueSaldo = (pedido, pago) => {
   const total = pedido?.total || 0;
   const pagado = pedido?.pagado || 0;
-  const saldo = Math.max(Math.round((total - pagado) * 100) / 100, 0);
+  const saldo = saldoDe(total, pagado);
   if (saldo <= 0) return "";
   // Dos vacíos: uno cierra el saludo y el otro separa la cuenta, para que no
   // se lea como si fuera parte de la misma frase.
@@ -992,13 +1002,19 @@ const conCuenta = (texto, plantilla, pedido, pago) => {
   return texto + bloqueSaldo(pedido, pago);
 };
 
+const marcasDeCuenta = (pedido) => ({
+  total: money(pedido?.total || 0),
+  pagado: money(pedido?.pagado || 0),
+  saldo: money(saldoDe(pedido?.total, pedido?.pagado)),
+});
+
 // Mensaje corto para avisar que el pedido ya está listo (al marcarlo "Avisar"),
 // distinto según sea para recoger o a domicilio.
 const mensajeAvisado = (pedido, mensajes, local, pago) => {
   const plantilla = pedido.entrega
     ? mensajes?.avisadoDomicilio || MENSAJES_DEFAULT.avisadoDomicilio
     : mensajes?.avisadoRecoger || MENSAJES_DEFAULT.avisadoRecoger;
-  const texto = aplicarPlantillaMensaje(plantilla, pedido, { dondeRecoger: bloqueDondeRecoger(local) });
+  const texto = aplicarPlantillaMensaje(plantilla, pedido, { dondeRecoger: bloqueDondeRecoger(local), ...marcasDeCuenta(pedido) });
   return conCuenta(texto, plantilla, pedido, pago);
 };
 
@@ -1010,7 +1026,7 @@ const mensajeLlegue = (pedido, mensajes) =>
 // Aquí NO va la cuenta: al entregar se cobra en la mano, y la idea es mandarle
 // menos cosas al cliente, no ponerle la cuenta en todos los mensajes.
 const mensajeEntregado = (pedido, mensajes) =>
-  aplicarPlantillaMensaje(mensajes?.entregado || MENSAJES_DEFAULT.entregado, pedido);
+  aplicarPlantillaMensaje(mensajes?.entregado || MENSAJES_DEFAULT.entregado, pedido, marcasDeCuenta(pedido));
 
 // Link para dejar reseña en Google (de la ficha del negocio, "Pedir opiniones").
 const RESENA_LINK_DEFAULT = "https://g.page/r/CRmwrQ44a3TmEBM/review";
@@ -1035,14 +1051,16 @@ const mensajeResena = (pedido, mensajes, local) =>
 // pagó y qué le falta, o que ya no debe nada. A Pepe le gusta mandar el saldo
 // al día cada vez que le pagan, y así no tiene que sacar la cuenta a mano.
 const mensajePago = (pedido, abono, mensajes, pago) => {
-  const saldo = Math.max(pedido.saldo || 0, 0);
+  // Una transferencia por confirmar todavía no es dinero recibido.
+  const pagado = pagadoSeguro(pedido);
+  const saldo = saldoDe(pedido.total, pagado);
   const plantilla =
     saldo <= 0
       ? mensajes?.pagoLiquidado || MENSAJES_DEFAULT.pagoLiquidado
       : mensajes?.pagoAbono || MENSAJES_DEFAULT.pagoAbono;
   const texto = aplicarPlantillaMensaje(plantilla, pedido, {
     abono: money(abono),
-    pagado: money(pedido.pagado || 0),
+    pagado: money(pagado),
     saldo: money(saldo),
     total: money(pedido.total || 0),
   });
@@ -2124,11 +2142,138 @@ const armarParche = (clave, baseRaw, localRaw) => {
 // Solo toca el pedido si no cuadra (p. ej. al juntar pagos de dos aparatos).
 const recalcularPagado = (p) => {
   if (!p || !Array.isArray(p.abonos)) return p;
-  const pagado = sumaAbonos(p.abonos);
-  if (Math.abs(pagado - (parseFloat(p.pagado) || 0)) < 0.005) return p;
   const total = parseFloat(p.total) || 0;
-  return { ...p, pagado, saldo: Math.max(Math.round((total - pagado) * 100) / 100, 0), estadoPago: estadoPagoDe(pagado, total) };
+  const pagado = redondear2(sumaAbonos(p.abonos));
+  const saldo = saldoDe(total, pagado);
+  const estadoPago = estadoPagoDe(pagado, total);
+  if (Math.abs(pagado - (parseFloat(p.pagado) || 0)) < 0.005 && Math.abs(saldo - (parseFloat(p.saldo) || 0)) < 0.005 && p.estadoPago === estadoPago) return p;
+  return { ...p, pagado, saldo, estadoPago };
 };
+// El mismo pedido con otra lista de pagos y las cuentas al día.
+const conAbonos = (p, abonos) => {
+  const pagado = redondear2(sumaAbonos(abonos));
+  return { ...p, abonos, pagado, saldo: saldoDe(p.total, pagado), estadoPago: estadoPagoDe(pagado, p.total || 0) };
+};
+// Lo pagado que ya se vio en el banco (sin las transferencias por confirmar).
+const pagadoSeguro = (p) => redondear2(Math.max(sumaAbonos(p?.abonos) - sumaPorConfirmar(p?.abonos), 0));
+
+// ---------- El pedido abierto en el formulario ----------
+// `original` es el pedido tal como estaba al abrirlo. Con él, al guardar se
+// sabe qué cambió ESTA persona y se respeta lo que otro aparato haya hecho
+// mientras tanto (antes el formulario pisaba el pago que metió el otro).
+const formDePedido = (pedido) => ({
+  pedidoId: pedido.id,
+  folio: pedido.folio || null,
+  clienteId: pedido.clienteId,
+  clienteNombre: pedido.clienteNombre,
+  clienteTelefono: pedido.clienteTelefono,
+  clienteDireccion: pedido.direccion,
+  clienteUbicacion: pedido.ubicacion,
+  items: pedido.items || [],
+  fecha: pedido.fecha,
+  hora: pedido.hora,
+  entrega: pedido.entrega,
+  direccion: pedido.direccion || "",
+  ubicacion: pedido.ubicacion || "",
+  envio: String(pedido.envio || pedido.costoRecoleccion || 0),
+  recogerPaellera: !!pedido.recogerPaellera,
+  costoRecoleccion: String(pedido.envio || pedido.costoRecoleccion || 0),
+  descuentoEnvio: pedido.descuentoEnvio || 0,
+  descuentoRecoleccion: pedido.descuentoRecoleccion || 0,
+  mostrarPrecioNormal: !!pedido.mostrarPrecioNormal,
+  iva: !!pedido.iva,
+  abonos: pedido.abonos || [],
+  estado: pedido.estado || "pendiente",
+  notas: pedido.notas,
+  terminos: pedido.terminos || TERMINOS_DEFAULT,
+  createdAt: pedido.createdAt,
+  original: pedido,
+});
+// Lo que el formulario le pone al pedido (sin total ni saldo, que se calculan).
+const camposDePedido = (form) => ({
+  clienteId: form.clienteId,
+  clienteNombre: form.clienteNombre,
+  clienteTelefono: form.clienteTelefono,
+  items: form.items,
+  fecha: form.fecha,
+  hora: form.hora,
+  entrega: !!form.entrega,
+  direccion: vamosAlDomicilio(form) ? (form.direccion || "").trim() : "",
+  ubicacion: vamosAlDomicilio(form) ? (form.ubicacion || "").trim() : "",
+  envio: envioBrutoDe(form),
+  recogerPaellera: !!form.recogerPaellera && llevaPaellera(form),
+  costoRecoleccion: recoleccionBrutoDe(form),
+  descuentoEnvio: pctDescuento(form.descuentoEnvio),
+  descuentoRecoleccion: pctDescuento(form.descuentoRecoleccion),
+  mostrarPrecioNormal: !!form.mostrarPrecioNormal,
+  iva: !!form.iva,
+  abonos: form.abonos || [],
+  estado: form.estado || "pendiente",
+  notas: form.notas,
+  terminos: form.terminos,
+});
+// Al juntar, lo nuevo queda al final (el último pago es el último de la lista).
+const nuevosAlFinal = (lista, deAntes) => {
+  const ids = new Set((deAntes || []).map((x) => x.id));
+  return [...(lista || []).filter((x) => ids.has(x.id)), ...(lista || []).filter((x) => !ids.has(x.id))];
+};
+// Un platillo que cambiaron los dos (uno los kilos, otro un extra): su precio
+// se saca de nuevo. Los que quedaron como en un lado u otro no se tocan.
+const itemsJuntos = (items, deAqui, deAlla) =>
+  (items || []).map((it) => {
+    const a = (deAqui || []).find((x) => x.id === it.id);
+    const b = (deAlla || []).find((x) => x.id === it.id);
+    return a && b && !igual(it, a) && !igual(it, b) ? conDescuento(it) : it;
+  });
+// Junta lo que se editó en el formulario con el pedido como está AHORA.
+const juntarEdicion = (alAbrir, campos, actual) => {
+  const base = camposDePedido(formDePedido(alAbrir));
+  const ahora = camposDePedido(formDePedido(actual));
+  if (igual(base, ahora)) return campos;
+  const j = fusionarVersiones(base, campos, ahora);
+  return {
+    ...j,
+    items: nuevosAlFinal(itemsJuntos(j.items, campos.items, ahora.items), ahora.items),
+    abonos: nuevosAlFinal(j.abonos, ahora.abonos),
+  };
+};
+// Lo mismo para la lista completa, cuando dos aparatos guardaron a la vez. El
+// total y el saldo se sacan de nuevo: si uno cambió los platillos y el otro
+// cobró, ninguno de los dos traía la cuenta completa. `alDoble` avisa si entre
+// los dos cobraron de más.
+const juntarPedidos = (base, local, nube, borrados, alDoble) => {
+  const junto = fusionarVersiones(base, local, nube, borrados);
+  if (!Array.isArray(junto)) return junto;
+  const porId = (l) => new Map((Array.isArray(l) ? l : []).map((x) => [x.id, x]));
+  const deAqui = porId(local);
+  const deAlla = porId(nube);
+  const cuadra = (x) => Array.isArray(x.items) && Math.abs(totalDe(x) - (parseFloat(x.total) || 0)) < 0.01;
+  const deMas = (x) => sumaAbonos(x.abonos) > (parseFloat(x.total) || 0) + 0.5;
+  // Dos pedidos nuevos a la vez salían con el mismo número: se reparte aquí,
+  // antes de subir, para que todos los aparatos vean el mismo.
+  return asignarFoliosPedidos(junto.map((p) => {
+    const a = deAqui.get(p.id);
+    const b = deAlla.get(p.id);
+    if (!a || !b || p === a || p === b) return recalcularPagado(p);
+    let r = { ...p, items: nuevosAlFinal(itemsJuntos(p.items, a.items, b.items), b.items) };
+    if (Array.isArray(p.abonos)) r.abonos = nuevosAlFinal(p.abonos, b.abonos);
+    if (cuadra(a) && cuadra(b)) r.total = totalDe(r);
+    r = recalcularPagado(r);
+    if (alDoble && deMas(r) && !deMas(a) && !deMas(b)) alDoble(r);
+    return r;
+  }));
+};
+const juntarClave = (clave, base, local, nube, borrados, alDoble) =>
+  clave === "pedidos" ? juntarPedidos(base, local, nube, borrados, alDoble) : fusionarVersiones(base, local, nube, borrados);
+
+// Lo que escribió el cliente (una alergia, "sin ejotes"…), sin los renglones
+// que pone la app sola.
+const notaDelCliente = (notas) =>
+  String(notas || "")
+    .split("\n")
+    .map((l) => l.replace(/\(Pedido tomado por IA[^)]*\)/g, "").trim())
+    .filter((l) => l && !l.startsWith("🌐") && !/^Costo de envío: por confirmar/.test(l) && !/^Sí quiere recibir promociones/.test(l))
+    .join("\n");
 
 const sumaAbonos = (abonos) => (abonos || []).reduce((a, x) => a + (parseFloat(x.monto) || 0), 0);
 // Las transferencias que el cliente DICE que hizo pero que todavía no se ven
@@ -2298,10 +2443,12 @@ function OpcionesPlatillo({ item, onCerrar, extrasDisponibles, cantidadDeExtra, 
 // en la coma) y el presupuesto salía "para 14 personas" en vez de 15. Una coma
 // con grupos de tres cifras ("1,500") sigue siendo de miles... menos en los
 // kilos (`enKilos`): ahí "1,250" es un kilo y cuarto, no mil doscientos.
-const leerNumero = (texto, enKilos) => {
+// En los cobros (`dinero`) "1.500" es mil quinientos, no un peso con cincuenta.
+const leerNumero = (texto, enKilos, dinero) => {
   let t = String(texto ?? "").trim().replace(/\s+/g, "").replace(/\$/g, "");
   if (t.includes(",") && t.includes(".")) t = t.replace(/,/g, "");
   else if (!enKilos && /^-?\d{1,3}(,\d{3})+$/.test(t)) t = t.replace(/,/g, "");
+  else if (dinero && /^[1-9]\d{0,2}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, "");
   else t = t.replace(",", ".");
   return parseFloat(t);
 };
@@ -2310,12 +2457,12 @@ const leerNumero = (texto, enKilos) => {
 // kilo solo existe en bacalao y solomillo, y va como platillo aparte con su
 // propio precio. Si se escribe otra cosa se avisa y se queda lo que había. Un
 // pedido viejo que ya traía decimales se queda como estaba.
-function NumberField({ value, onChange, min, className, disabled, enKilos, ...resto }) {
+function NumberField({ value, onChange, min, className, disabled, enKilos, dinero, ...resto }) {
   const [text, setText] = useState(String(value));
   useEffect(() => { setText(String(value)); }, [value]);
 
   const commit = () => {
-    const v = leerNumero(text, enKilos);
+    const v = leerNumero(text, enKilos, dinero);
     if (enKilos && v > 0 && !Number.isInteger(v)) {
       if (v !== value) toast.warning("Los kilos van enteros, de 1 en 1. El medio kilo de bacalao y de solomillo está aparte en la lista.", { id: "kilos-enteros", duration: 5000, style: { pointerEvents: "none" } });
       setText(String(value));
@@ -2666,9 +2813,15 @@ function OrderCard({ pedido, onClick, showFecha, onCambiarEstado, onEnviarAvisoW
         {pedido.iva && <li>IVA (16%) incluido</li>}
       </ul>
 
+      {estado !== "entregado" && notaDelCliente(pedido.notas) && (
+        <div className="af-item-nota mt-2 whitespace-pre-line">
+          <StickyNote size={12} className="inline mr-1" /><strong>Nota del cliente:</strong> {notaDelCliente(pedido.notas)}
+        </div>
+      )}
+
       <div className="flex items-center justify-between mt-2">
         <span className="af-total">{money(pedido.total)}</span>
-        {pedido.saldo >= 0.01 && <span className="af-saldo">Saldo {money(pedido.saldo)}</span>}
+        {pedido.saldo > 0.5 && <span className="af-saldo">Saldo {money(pedido.saldo)}</span>}
       </div>
     </Card>
   );
@@ -3111,7 +3264,7 @@ function FichaPedidoWeb({ fila, ocupado, onCerrar, onAceptar, onRechazar }) {
   useEffect(() => { if (fila) { setUltima(fila); setConfirmarRechazo(false); } }, [fila]);
   const f = fila || ultima;
   const p = f?.pedido || {};
-  const nota = String(p.notas || "").split("\n").filter((l) => l && !l.startsWith("🌐")).join("\n");
+  const nota = notaDelCliente(p.notas);
   return (
     <Drawer open={!!fila} onOpenChange={(o) => { if (!o) onCerrar(); }}>
       <DrawerContent>
@@ -3332,7 +3485,7 @@ function AvisoPendienteModal({ aviso, onEnviar, onEnviarConRecibo, subiendo, onC
   const { pedido, tipo } = aviso;
   // El recibo solo tiene sentido cuando el pedido acaba de quedar saldado:
   // es el comprobante de que ya no debe nada.
-  const quedoSaldado = tipo === "pago" && sumaAbonos(pedido.abonos) >= (pedido.total || 0) - 0.5;
+  const quedoSaldado = tipo === "pago" && saldoDe(pedido.total, pagadoSeguro(pedido)) <= 0;
   // ¿Ya se le mandó este mismo aviso a este pedido? Si sí, se dice CUÁNDO y
   // el botón deja de ser el obvio: al cliente no hay que contarle dos veces
   // lo mismo.
@@ -3827,7 +3980,8 @@ const datosClientePaellera = (p, clientes) => {
   };
 };
 
-function HoyView({ clientes, pedidosHoy, pedidos, config, nombre, onAbrir, onMarcarDevuelta, onCambiarEstado, onEnviarAvisoWhatsApp, avisosPendientes, onNuevoPedido, onNuevoPresupuesto, onConfirmarTransferencia, onSaldarPedido, showToast }) {
+function HoyView({ clientes, pedidosHoy, pedidos, config, nombre, onAbrir, onMarcarDevuelta, onCambiarEstado, onEnviarAvisoWhatsApp, avisosPendientes, onNuevoPedido, onNuevoPresupuesto, onConfirmarTransferencia, onTransferenciaNoLlego, onSaldarPedido, showToast }) {
+  const [noLlego, setNoLlego] = useState(null);
   const [verEntregados, setVerEntregados] = useState(false);
   const [verPaelleras, setVerPaelleras] = useState(false);
   const [verProduccion, setVerProduccion] = useState(false);
@@ -3863,8 +4017,8 @@ function HoyView({ clientes, pedidosHoy, pedidos, config, nombre, onAbrir, onMar
     .sort((a, b) => (a.fecha < b.fecha ? 1 : a.fecha > b.fecha ? -1 : (b.hora || "").localeCompare(a.hora || "")));
   const entregadosSinPagar = (pedidos || [])
     .filter((p) => (p.estado || "pendiente") === "entregado")
-    .map((p) => ({ pedido: p, saldo: Math.round(((p.total || 0) - (p.pagado || 0)) * 100) / 100 }))
-    .filter((x) => x.saldo > 0.009)
+    .map((p) => ({ pedido: p, saldo: saldoDe(p.total, p.pagado) }))
+    .filter((x) => x.saldo > 0)
     .sort((a, b) => (a.pedido.fecha < b.pedido.fecha ? -1 : 1));
   const totalSinPagar = entregadosSinPagar.reduce((a, x) => a + x.saldo, 0);
   // Filtro por estado: se maneja aquí (y no en Agenda) porque estos son los
@@ -4022,10 +4176,26 @@ function HoyView({ clientes, pedidosHoy, pedidos, config, nombre, onAbrir, onMar
                   >
                     <CircleCheck size={12} /> Ya cayó
                   </button>
+                  <Button variant="ghost" size="sm" onClick={() => setNoLlego({ pedido, abono })}>No llegó</Button>
                 </div>
               ))}
             </PanelPlegable>
           )}
+          <AlertDialog open={!!noLlego} onOpenChange={(abierto) => { if (!abierto) setNoLlego(null); }}>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogMedia tono="aviso"><Wallet /></AlertDialogMedia>
+                <AlertDialogTitle>¿No llegó la transferencia?</AlertDialogTitle>
+                <AlertDialogDescription>
+                  Se quita el pago de {money(noLlego?.abono.monto || 0)} y <strong className="text-foreground">{noLlego?.pedido.clienteNombre}</strong> vuelve a quedar debiendo.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>Todavía espero</AlertDialogCancel>
+                <AlertDialogAction onClick={() => { onTransferenciaNoLlego(noLlego.pedido.id, noLlego.abono.id); setNoLlego(null); }}>Sí, no llegó</AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
 
           {/* Lo entregado que sigue sin cobrarse. Va junto a las transferencias
               por confirmar porque es la misma pregunta —¿ya entró el dinero?—
@@ -4234,7 +4404,7 @@ function AgendaView({ pedidos, config, onAbrir, onCambiarEstado, onEnviarAvisoWh
 
   const vendidoDiaEntregados = entregadosFiltrados.reduce((a, p) => a + p.total, 0);
   const cobradoDiaEntregados = entregadosFiltrados.reduce(
-    (a, p) => a + (p.abonos || []).reduce((s, ab) => s + (parseFloat(ab.monto) || 0), 0),
+    (a, p) => a + pagadoSeguro(p), // lo que está por confirmar todavía no es cobrado
     0
   );
 
@@ -5707,9 +5877,11 @@ const cambiosDePedidos = (antes, despues) => {
 const corto = (x) => (typeof x === "string" && x.length > 300 ? x.slice(0, 300) + "…" : x);
 const nombreItemHist = (it) => (it.tipo === "paella" ? it.paellaNombre : it.nombre) || "Producto";
 const restoItemHist = (it) =>
-  it.tipo === "paella"
-    ? `${fmtKg(it.kg)}${resumenExtras(it)}${it.enPaellera ? " · paellera" : ""}${it.nota ? " · nota: " + it.nota : ""}`
-    : `${esPorKg(it) ? fmtKg(it.cantidad) : "× " + it.cantidad}${it.nota ? " · nota: " + it.nota : ""}`;
+  (it.tipo === "paella"
+    ? `${fmtKg(it.kg)}${resumenExtras(it)}${it.enPaellera ? " · paellera" : ""}`
+    : `${esPorKg(it) ? fmtKg(it.cantidad) : "× " + it.cantidad}`) +
+  (pctDescuento(it.descuento) ? ` · ${textoDescuento(it.descuento).toLowerCase()}` : "") +
+  (it.nota ? " · nota: " + it.nota : "");
 const lineaItemHist = (it) => `${nombreItemHist(it)} — ${restoItemHist(it)}`;
 const valorCampoPedido = (k, x) => {
   if (k === "entrega") return x ? "A domicilio" : "Recoger";
@@ -5750,22 +5922,31 @@ const deQuien = (p) => `${p.folio ? "#" + p.folio + " de " : "de "}${p.clienteNo
 const sumaMontos = (xs) => xs.reduce((a, x) => a + (parseFloat(x.monto) || 0), 0);
 const metodoDe = (xs) => [...new Set(xs.map((x) => METODO_PAGO_LABEL[x.metodo] || x.metodo).filter(Boolean))].join(", ").toLowerCase();
 
+const filaDePago = (p, pagos) => {
+  const m = metodoDe(pagos);
+  return { tipo: "pago", texto: `Registró un pago de ${money(sumaMontos(pagos))}${m ? " en " + m : ""}${pagos.some((a) => a.porConfirmar) ? " (por confirmar)" : ""} del pedido ${deQuien(p)}`, ref_id: p.id,
+    detalle: { monto: sumaMontos(pagos), metodo: m, pagado: sumaMontos(p.abonos || []), total: p.total } };
+};
+
 // Las filas del Historial que deja un guardado de pedidos de este aparato.
 const movimientosDePedidos = (antes, despues) =>
   cambiosDePedidos(antes, despues).flatMap((c) => {
     if (c.tipo === "nuevo") {
-      return [{ tipo: "pedido-nuevo", texto: `Agregó el pedido ${deQuien(c.p)}`, ref_id: c.p.id,
-        detalle: resumenPedidoHist(c.p) }];
+      const alta = { tipo: "pedido-nuevo", texto: `Agregó el pedido ${deQuien(c.p)}`, ref_id: c.p.id,
+        detalle: resumenPedidoHist(c.p) };
+      return (c.p.abonos || []).length ? [alta, filaDePago(c.p, c.p.abonos)] : [alta];
     }
     if (c.tipo === "borrado") {
-      return [{ tipo: "pedido-borrado", texto: `Borró el pedido ${deQuien(c.v)}`, ref_id: c.v.id,
+      const tenia = sumaMontos(c.v.abonos || []);
+      return [{ tipo: "pedido-borrado", texto: `Borró el pedido ${deQuien(c.v)}${tenia > 0 ? ` (tenía ${money(tenia)} pagados)` : ""}`, ref_id: c.v.id,
         detalle: resumenPedidoHist(c.v) }];
     }
     const filas = [];
-    if (c.pagos.length) {
-      const m = metodoDe(c.pagos);
-      filas.push({ tipo: "pago", texto: `Registró un pago de ${money(sumaMontos(c.pagos))}${m ? " en " + m : ""} del pedido ${deQuien(c.p)}`, ref_id: c.p.id,
-        detalle: { monto: sumaMontos(c.pagos), metodo: m, pagado: sumaMontos(c.p.abonos || []), total: c.p.total } });
+    if (c.pagos.length) filas.push(filaDePago(c.p, c.pagos));
+    const cayeron = (c.p.abonos || []).filter((a) => !a.porConfirmar && (c.v.abonos || []).some((x) => x.id === a.id && x.porConfirmar));
+    if (cayeron.length) {
+      filas.push({ tipo: "pago", texto: `Confirmó que ya cayó la transferencia de ${money(sumaMontos(cayeron))} del pedido ${deQuien(c.p)}`, ref_id: c.p.id,
+        detalle: { monto: sumaMontos(cayeron), metodo: metodoDe(cayeron), pagado: sumaMontos(c.p.abonos || []), total: c.p.total } });
     }
     if (c.quitados.length) {
       filas.push({ tipo: "pago-quitado", texto: `Quitó un pago de ${money(sumaMontos(c.quitados))} del pedido ${deQuien(c.p)}`, ref_id: c.p.id,
@@ -5779,11 +5960,13 @@ const movimientosDePedidos = (antes, despues) =>
       filas.push({ tipo: "paellera-devuelta", texto: `Marcó como devuelta la paellera del pedido ${deQuien(c.p)}`, ref_id: c.p.id,
         detalle: { productos: c.devueltas.map(lineaItemHist) } });
     }
-    if (c.campos.length) {
-      filas.push({ tipo: "pedido-cambio", texto: `Cambió ${listaConY(c.campos)} del pedido ${deQuien(c.p)}`, ref_id: c.p.id,
-        detalle: { cambios: c.claves.map(([k, n]) => (k === "items"
+    const otroTotal = Math.abs((c.v.total || 0) - (c.p.total || 0)) > 0.005;
+    if (c.campos.length || otroTotal) {
+      filas.push({ tipo: "pedido-cambio", texto: `Cambió ${c.campos.length ? listaConY(c.campos) : "el total"} del pedido ${deQuien(c.p)}`, ref_id: c.p.id,
+        detalle: { cambios: [...c.claves.map(([k, n]) => (k === "items"
           ? { campo: n, ...difItems(c.v.items, c.p.items) }
-          : { campo: n, antes: valorCampoPedido(k, c.v[k]), ahora: valorCampoPedido(k, c.p[k]) })) } });
+          : { campo: n, antes: valorCampoPedido(k, c.v[k]), ahora: valorCampoPedido(k, c.p[k]) })),
+          ...(otroTotal ? [{ campo: "total", antes: money(c.v.total || 0), ahora: money(c.p.total || 0) }] : [])] } });
     }
     return filas;
   });
@@ -8296,6 +8479,8 @@ function ReportesView({ pedirGasto = 0, pedidos, historico, onGuardarHistorico, 
     });
   });
   const cobradoDia = porMetodo.efectivo + porMetodo.tarjeta + porMetodo.transferencia;
+  // Pedido por pedido: la propina de uno no tapa lo que debe otro.
+  const faltaDia = delDia.reduce((a, p) => a + saldoDe(p.total, pagadoSeguro(p)), 0);
   // Si a un pedido le pagaron más de lo que costaba, la diferencia es propina.
   const propinaDia = delDia.reduce((a, p) => a + Math.max(sumaAbonos(p.abonos) - sumaPorConfirmar(p.abonos) - p.total, 0), 0);
 
@@ -8982,8 +9167,8 @@ function ReportesView({ pedirGasto = 0, pedidos, historico, onGuardarHistorico, 
                 )}
               </div>
 
-              {cobradoDia < vendidoDia && (
-                <div className="af-aviso-cobro">Faltan {money(vendidoDia - cobradoDia)} por cobrar de ese día.</div>
+              {faltaDia > 0 && (
+                <div className="af-aviso-cobro">Faltan {money(faltaDia)} por cobrar de ese día.</div>
               )}
             </>
           )}
@@ -9003,7 +9188,7 @@ function ReportesView({ pedirGasto = 0, pedidos, historico, onGuardarHistorico, 
           {comparaAnio?.enCurso ? `Llevamos en ${anio}` : `Total de ${anio}`}
           <Ayuda enLinea>Solo el dinero que ya entró. Lo que falta por cobrar se ve en la Agenda.</Ayuda>
         </div>
-        <div className="af-year-total">{money(comparaAnio?.enCurso ? comparaAnio.ahora : totalAnio)}</div>
+        <div className="af-year-total">{money(totalAnio)}</div>
         {comparaAnio && comparaAnio.antes > 0 && (() => {
           const p = Math.round(((comparaAnio.ahora - comparaAnio.antes) / comparaAnio.antes) * 100);
           return (
@@ -13031,6 +13216,13 @@ const construirPDF = async (form, tipoDoc, config) => {
   const esRecibo = tipoDoc === "recibo";
   const jsPDF = await cargarJsPDF();
   const doc = new jsPDF({ unit: "mm", format: "a4" });
+  // La letra del PDF no tiene emojis: uno solo en el nombre o la dirección
+  // descomponía el renglón entero.
+  const sinEmojis = (t) => (Array.isArray(t) ? t.map(sinEmojis) : String(t ?? "").normalize("NFC").replace(/[^\n\x20-\x7e\u00a1-\u00ff\u2013\u2014\u2018\u2019\u201c\u201d\u2022\u2026]/g, " ").replace(/ {2,}/g, " "));
+  const escribir = doc.text.bind(doc);
+  doc.text = (t, ...resto) => escribir(sinEmojis(t), ...resto);
+  const partir = doc.splitTextToSize.bind(doc);
+  doc.splitTextToSize = (t, ...resto) => partir(sinEmojis(t), ...resto);
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
   const margin = 18;
@@ -13387,11 +13579,11 @@ const construirPDF = async (form, tipoDoc, config) => {
 
 // El nombre con el que se guarda o se sube.
 const nombreArchivoPDF = (form, tipoDoc) => {
-  const limpio = (form.clienteNombre || "cliente").replace(/[^a-zA-Z0-9]+/g, "_");
-  return `${tipoDoc === "recibo" ? "Recibo" : "Presupuesto"}-${limpio}-${form.fecha}.pdf`;
+  const limpio = (form.clienteNombre || "cliente").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-zA-Z0-9]+/g, "_");
+  return `${tipoDoc === "recibo" ? "Recibo" : "Presupuesto"}-${limpio}-${form.fecha}${form.folio ? `-${form.folio}` : ""}.pdf`;
 };
 
-function NuevoPedidoView({ config, clientes, pedidos = [], form, setForm, onAddCliente, onGuardarConfig, onGuardar, onEliminar, onConvertir, onDuplicar, error, modo = "pedido" }) {
+function NuevoPedidoView({ config, clientes, pedidos = [], form, setForm, onAddCliente, onGuardarConfig, onGuardar, onEliminar, onConvertir, onDuplicar, error, modo = "pedido", cobroAMedias }) {
   const [busqueda, setBusqueda] = useState("");
   const buscarClienteRef = useRef(null);
   const [mostrarNuevo, setMostrarNuevo] = useState(false);
@@ -13471,9 +13663,10 @@ function NuevoPedidoView({ config, clientes, pedidos = [], form, setForm, onAddC
   const recoleccionNum = recoleccionDe(form);
   const hayPaelleraEnForm = llevaPaellera(form);
   const ivaNum = ivaDe(form);
-  const total = totalItems + envioNum + recoleccionNum + ivaNum;
-  const pagadoNum = sumaAbonos(form.abonos);
-  const saldo = Math.max(Math.round((total - pagadoNum) * 100) / 100, 0);
+  const total = redondear2(totalItems + envioNum + recoleccionNum + ivaNum);
+  const pagadoNum = redondear2(sumaAbonos(form.abonos));
+  const saldo = saldoDe(total, pagadoNum);
+  const porConfirmarNum = sumaPorConfirmar(form.abonos);
   // Si pagaron más de lo que costaba el pedido, la diferencia se toma como propina.
   const propinaNum = Math.max(Math.round((pagadoNum - total) * 100) / 100, 0);
 
@@ -13587,11 +13780,55 @@ function NuevoPedidoView({ config, clientes, pedidos = [], form, setForm, onAddC
   // (ej. anticipo por transferencia, resto en efectivo) en vez de un solo monto.
   const agregarAbono = () => {
     const monto = parseFloat(abonoDraft.monto) || 0;
-    if (monto <= 0) return;
+    if (monto <= 0) { toast.warning("Escribe cuánto te pagaron."); return; }
     setForm((prev) => ({ ...prev, abonos: [...(prev.abonos || []), { id: uid(), monto, metodo: abonoDraft.metodo }] }));
     setAbonoDraft({ monto: 0, metodo: "efectivo" });
     setMostrarOtroMetodo(false);
     setMostrarAbono(false);
+  };
+  // La cajita de cobro abierta con algo escrito también es "algo sin guardar":
+  // al salir se perdía sin preguntar.
+  const cajaConMonto = modo === "pedido" && mostrarAbono && saldo > 0 && (parseFloat(abonoDraft.monto) || 0) > 0;
+  const cajaTocada = cajaConMonto && (abonoDraft.monto !== abonoDraft.sugerido || abonoDraft.metodo !== "efectivo");
+  useEffect(() => {
+    if (!cobroAMedias) return undefined;
+    cobroAMedias.current = cajaTocada;
+    return () => { cobroAMedias.current = false; };
+  }, [cajaTocada, cobroAMedias]);
+  // Si cambia lo que se debe y nadie tocó el monto sugerido, se pone al día.
+  useEffect(() => {
+    if (mostrarAbono && saldo > 0) setAbonoDraft((d) => (d.sugerido !== undefined && d.monto === d.sugerido ? { ...d, monto: saldo, sugerido: saldo } : d));
+    // eslint-disable-next-line
+  }, [saldo]);
+  // El cobro que se puso solo al marcar Entregado (y todavía no se guarda)
+  // sigue al total: si después se agrega o quita algo, no queda corto ni de más.
+  const cobroSolo = (form.abonos || []).find((a) => a.alEntregar && !(form.original?.abonos || []).some((x) => x.id === a.id));
+  const montoSolo = cobroSolo ? Math.max(redondear2(total - (pagadoNum - (parseFloat(cobroSolo.monto) || 0))), 0) : 0;
+  useEffect(() => {
+    if (!cobroSolo || Math.abs(montoSolo - (parseFloat(cobroSolo.monto) || 0)) < 0.005) return;
+    setForm((p) => ({ ...p, abonos: p.abonos.map((a) => (a.id === cobroSolo.id ? { ...a, monto: montoSolo } : a)) }));
+    // eslint-disable-next-line
+  }, [cobroSolo?.id, montoSolo]);
+  const marcarEstado = (id) => {
+    if (id === form.estado) return;
+    if (id !== "entregado") {
+      setForm((p) => ({ ...p, estado: id, abonos: sinCobroAutomatico(p.abonos) }));
+      return;
+    }
+    // Al entregar, si aún falta saldo, se completa solo (en efectivo, o como
+    // diga la cajita de cobro si estaba abierta; se puede corregir abajo).
+    const escrito = cajaConMonto ? parseFloat(abonoDraft.monto) || 0 : 0;
+    const aMano = escrito > 0 && abonoDraft.monto !== abonoDraft.sugerido;
+    setForm((p) => {
+      let abonos = p.abonos || [];
+      if (aMano) abonos = [...abonos, { id: uid(), monto: escrito, metodo: abonoDraft.metodo }];
+      const faltante = saldoDe(total, sumaAbonos(abonos));
+      if (faltante > 0) abonos = [...abonos, { id: uid(), monto: faltante, metodo: escrito && !aMano ? abonoDraft.metodo : "efectivo", alEntregar: true }];
+      return { ...p, estado: id, abonos };
+    });
+    setMostrarAbono(false);
+    setMostrarOtroMetodo(false);
+    setAbonoDraft({ monto: 0, metodo: "efectivo" });
   };
   // Si se toca "Guardar" con la cajita de cobro abierta y un monto escrito,
   // ese cobro entra al guardar. Antes se perdía: el pedido se guardaba sin él
@@ -13627,7 +13864,7 @@ function NuevoPedidoView({ config, clientes, pedidos = [], form, setForm, onAddC
   const guardar = () => {
     // La cajita solo se ve mientras haya saldo; si ya no se ve, no cuenta.
     const monto = parseFloat(abonoDraft.monto) || 0;
-    if (modo === "pedido" && mostrarAbono && saldo > 0.5 && monto > 0) {
+    if (modo === "pedido" && mostrarAbono && saldo > 0 && monto > 0) {
       if (monto === abonoDraft.sugerido) setPreguntarCobro(true);
       else guardarConCobro();
       return;
@@ -13637,8 +13874,10 @@ function NuevoPedidoView({ config, clientes, pedidos = [], form, setForm, onAddC
   // ¿Lo cobrado que se ve en pantalla ya está guardado? El recibo salía de la
   // pantalla aunque el pago no se hubiera guardado: el cliente se quedaba con
   // su recibo y el pedido seguía debiendo (pedido 1133, 8 dic 2026).
+  const guardado = modo === "pedido" && form.pedidoId ? pedidos.find((p) => p.id === form.pedidoId) : null;
+  // El recibo sale del pedido GUARDADO, y solo si no hay nada cambiado encima.
+  const todoGuardado = () => !!guardado && igual(camposDePedido(form), camposDePedido(formDePedido(guardado)));
   const cobroGuardado = () => {
-    const guardado = pedidos.find((p) => p.id === form.pedidoId);
     if (!guardado) return false;
     const pagos = (lista) => (lista || []).map((a) => `${a.id}|${parseFloat(a.monto) || 0}|${a.metodo}`).join();
     return pagos(guardado.abonos) === pagos(form.abonos) && Math.abs((guardado.total || 0) - total) < 0.01;
@@ -13716,19 +13955,20 @@ function NuevoPedidoView({ config, clientes, pedidos = [], form, setForm, onAddC
                   "h-9 truncate rounded-full px-1 text-xs font-semibold text-muted-foreground transition-all min-[360px]:h-auto",
                   form.estado === e.id && "bg-card text-foreground shadow-sm ring-1 ring-foreground/10"
                 )}
-                onClick={() => setForm((p) => {
-                  if (e.id !== "entregado") return { ...p, estado: e.id, abonos: sinCobroAutomatico(p.abonos) };
-                  // Al entregar, si aún falta saldo, se completa solo en efectivo
-                  // (se puede corregir el método justo abajo si fue de otra forma).
-                  const yaPagado = sumaAbonos(p.abonos);
-                  const faltante = Math.round((total - yaPagado) * 100) / 100;
-                  const abonos = faltante > 0.5 ? [...(p.abonos || []), { id: uid(), monto: faltante, metodo: "efectivo", alEntregar: true }] : p.abonos;
-                  return { ...p, estado: e.id, abonos };
-                })}
+                onClick={() => marcarEstado(e.id)}
               >
                 {e.id === "preparacion" ? "Preparando" : e.label}
               </button>
             ))}
+          </div>
+        </div>
+      )}
+
+      {modo === "pedido" && notaDelCliente(form.notas) && (
+        <div className="af-field">
+          <div className="rounded-2xl bg-aviso/10 px-4 py-3 text-sm text-foreground ring-1 ring-aviso/30">
+            <strong className="text-aviso-fuerte"><StickyNote size={14} className="inline -mt-0.5 mr-1" />Nota del cliente</strong>
+            <div className="mt-1 whitespace-pre-line">{notaDelCliente(form.notas)}</div>
           </div>
         </div>
       )}
@@ -14111,6 +14351,7 @@ function NuevoPedidoView({ config, clientes, pedidos = [], form, setForm, onAddC
               </div>
               <NumberField
                 value={parseFloat(form.envio) || 0}
+                dinero
                 min={0}
                 className="af-input af-input-small w-28 shrink-0"
                 onChange={(v) => setForm((p) => ({ ...p, envio: String(v), costoRecoleccion: String(v) }))}
@@ -14170,6 +14411,11 @@ function NuevoPedidoView({ config, clientes, pedidos = [], form, setForm, onAddC
                   <div key={a.id} className="af-abono-row">
                     <span className={"af-metodo-tag af-metodo-tag-" + a.metodo}>{METODO_PAGO_LABEL[a.metodo] || a.metodo}</span>
                     <span className="af-abono-monto">{money(a.monto)}</span>
+                    {a.porConfirmar && (
+                      <Button variant="secondary" size="sm" onClick={() => setForm((p) => ({ ...p, abonos: p.abonos.map((x) => (x.id === a.id ? { ...x, porConfirmar: false } : x)) }))}>
+                        Por confirmar · ya cayó
+                      </Button>
+                    )}
                     <Button variant="ghost" size="icon-sm" onClick={() => quitarAbono(a.id)}><CircleX size={14} /></Button>
                   </div>
                 ))}
@@ -14184,7 +14430,7 @@ function NuevoPedidoView({ config, clientes, pedidos = [], form, setForm, onAddC
               <div className="af-pago-line af-pago-propina"><span><PartyPopper size={14} className="inline -mt-0.5 mr-1.5" />Propina</span><span>{money(propinaNum)}</span></div>
             )}
 
-            {saldo > 0.5 && (
+            {saldo > 0 && (
               <div className="mt-2">
                 {!mostrarAbono ? (
                   <div className="flex flex-wrap gap-2">
@@ -14200,7 +14446,7 @@ function NuevoPedidoView({ config, clientes, pedidos = [], form, setForm, onAddC
                 ) : (
                   <Card className="p-3">
                     <div className="af-mini-label">Monto</div>
-                    <NumberField value={abonoDraft.monto} min={0} className="af-input mb-2" onChange={(v) => setAbonoDraft((d) => ({ ...d, monto: v }))} />
+                    <NumberField dinero value={abonoDraft.monto} min={0} className="af-input mb-2" onChange={(v) => setAbonoDraft((d) => ({ ...d, monto: v }))} />
                     <div className="af-mini-label">Forma de pago</div>
                     <div className="af-metodo-row" style={{ marginTop: 0 }}>
                       {["efectivo", "transferencia"].map((id) => (
@@ -14254,10 +14500,17 @@ function NuevoPedidoView({ config, clientes, pedidos = [], form, setForm, onAddC
         <>
           {form.clienteId && form.items.length > 0 && (
             <div className="flex gap-2 mt-2">
-              <Button variant="secondary" className="flex-1" onClick={async () => entregarPDF(await construirPDF(form, "presupuesto", config), nombreArchivoPDF(form, "presupuesto"))}>
+              <Button variant="secondary" className="flex-1" onClick={async () => {
+                // Primero se guarda: lo que recibe el cliente es lo que queda en la app.
+                const pr = onGuardar({ siCambio: true });
+                if (pr) entregarPDF(await construirPDF(pr, "presupuesto", config), nombreArchivoPDF(pr, "presupuesto"));
+              }}>
                 <Download size={16} className="inline mr-1" /> PDF
               </Button>
-              <button className="af-btn-wa flex-1" onClick={() => abrirWhatsApp(form.clienteTelefono, mensajeWhatsApp(form, "presupuesto", config.pago, config.mensajes))}>
+              <button className="af-btn-wa flex-1" onClick={() => {
+                const pr = onGuardar({ siCambio: true });
+                if (pr) abrirWhatsApp(pr.clienteTelefono, mensajeWhatsApp(pr, "presupuesto", config.pago, config.mensajes));
+              }}>
                 <MessageCircle size={16} className="inline mr-1" /> WhatsApp
               </button>
             </div>
@@ -14307,14 +14560,16 @@ function NuevoPedidoView({ config, clientes, pedidos = [], form, setForm, onAddC
         <>
           {/* El recibo solo aparece cuando ya no debe nada: es lo que el
               cliente pide "de comprobante" al terminar de pagar. */}
-          {editando && form.items.length > 0 && pagadoNum > 0 && pagadoNum >= total - 0.005 && (
-            cobroGuardado() ? (
-              <Button variant="secondary" className="w-full mt-2" onClick={async () => entregarPDF(await construirPDF(form, "recibo", config), nombreArchivoPDF(form, "recibo"))}>
+          {editando && form.items.length > 0 && pagadoNum > 0 && saldo <= 0 && (
+            porConfirmarNum > 0 ? (
+              <div className="af-hint mt-2 text-center">El recibo se puede mandar cuando confirmes que ya cayó la transferencia de {money(porConfirmarNum)}.</div>
+            ) : todoGuardado() ? (
+              <Button variant="secondary" className="w-full mt-2" onClick={async () => entregarPDF(await construirPDF(guardado, "recibo", config), nombreArchivoPDF(guardado, "recibo"))}>
                 <Download size={16} className="inline mr-1" /> Recibo de pagado (PDF)
               </Button>
             ) : (
               <Button variant="secondary" className="w-full mt-2" onClick={() => onGuardar({ conRecibo: true })}>
-                <Receipt size={16} className="inline mr-1" /> Guardar el pago y mandar recibo
+                <Receipt size={16} className="inline mr-1" /> {cobroGuardado() ? "Guardar los cambios y mandar recibo" : "Guardar el pago y mandar recibo"}
               </Button>
             )
           )}
@@ -14490,19 +14745,6 @@ export default function App() {
     return () => ancho.removeEventListener("change", aplicar);
   }, []);
 
-  // Cuando hay versión nueva se actualiza sola, sin pedir nada. La única
-  // excepción es estar capturando un pedido: ahí se deja el aviso para no
-  // borrar lo que se esté escribiendo, y se actualiza al salir del formulario.
-  useEffect(() => {
-    if (!hayNuevaVersion || view === "nuevo") return;
-    // Cinturón de seguridad: si la detección fallara, que no se quede en un
-    // ciclo de recargas.
-    const ultima = Number(sessionStorage.getItem("pepe_ultima_recarga") || 0);
-    if (Date.now() - ultima < 120000) return;
-    sessionStorage.setItem("pepe_ultima_recarga", String(Date.now()));
-    window.location.replace(window.location.pathname + "?v=" + Date.now());
-  }, [hayNuevaVersion, view]);
-
   // Mientras se ve la franja de "versión nueva" (fija arriba), los avisos
   // bajan lo que mide la franja para no taparla.
   useEffect(() => {
@@ -14513,6 +14755,26 @@ export default function App() {
   const [avisoModal, setAvisoModal] = useState(null); // { pedido, tipo } o null
   const [saldarId, setSaldarId] = useState(null); // pedido de "Ya me pagaron"
   const [cobroModal, setCobroModal] = useState(null); // { pedido, faltante } o null
+
+  // Cuando hay versión nueva se actualiza sola, sin pedir nada. Se espera si se
+  // está capturando un pedido o hay una pregunta abierta (la de "¿Cómo quedó
+  // el pago?" se cerraba y el pedido quedaba entregado sin cobrar).
+  const cambiarDeVersion = async () => {
+    await esperarApuntes(); // lo recién guardado primero queda apuntado aquí
+    recargandoAProposito.current = true;
+    window.location.replace(window.location.pathname + "?v=" + Date.now());
+  };
+  const hayPregunta = !!(cobroModal || avisoModal || saldarId);
+  useEffect(() => {
+    if (!hayNuevaVersion || view === "nuevo" || hayPregunta) return;
+    // Cinturón de seguridad: si la detección fallara, que no se quede en un
+    // ciclo de recargas.
+    const ultima = Number(sessionStorage.getItem("pepe_ultima_recarga") || 0);
+    if (Date.now() - ultima < 120000) return;
+    sessionStorage.setItem("pepe_ultima_recarga", String(Date.now()));
+    cambiarDeVersion();
+    // eslint-disable-next-line
+  }, [hayNuevaVersion, view, hayPregunta]);
   const [verAvisos, setVerAvisos] = useState(false);
   // Campana = novedades: lo que registraron los DEMÁS (del Historial).
   const [novedades, setNovedades] = useState([]);
@@ -14690,7 +14952,11 @@ export default function App() {
     if (raw == null) return;
     try {
       const valor = JSON.parse(raw);
-      if (clave === "pedidos") setPedidos(asignarFoliosPedidos(valor.map(migrarPedido)));
+      if (clave === "pedidos") {
+        const lista = asignarFoliosPedidos(valor.map(migrarPedido));
+        pedidosRef.current = lista;
+        setPedidos(lista);
+      }
       else if (clave === "clientes") setClientes(valor);
       else if (clave === "config-productos") {
         const mensajesFusionados = { ...MENSAJES_DEFAULT, ...(valor.mensajes || {}) };
@@ -14986,7 +15252,9 @@ export default function App() {
     };
     refrescarPedidosWebRef.current = refrescarPedidosWeb;
 
-    cargarTodo(true).then(recuperarPendientes).then(incorporarPedidosWhatsApp).then(refrescarPedidosWeb);
+    // Los apuntes se leen desde YA: un guardado nuevo los reemplazaría.
+    const apuntes = pendientesLocales.todos();
+    cargarTodo(true).then(() => recuperarPendientes(apuntes)).then(incorporarPedidosWhatsApp).then(refrescarPedidosWeb);
 
     // Tiempo real: si alguien más guarda desde otro dispositivo, llega un
     // aviso con SOLO el nombre de lo que cambió y se hace la misma revisión
@@ -15099,6 +15367,7 @@ export default function App() {
               }
               aplicarClave(clave, r.value);
               baseNube.current[clave] = { raw: r.value, hora: horas[clave] };
+              recuperarUna(clave);
             } else {
               // Llegó cuando ya se había guardado algo encima: no se enseña,
               // pero tampoco se da por vista. Antes se daba por vista y el
@@ -15334,7 +15603,28 @@ export default function App() {
     const esLista = LISTAS_PROTEGIDAS.includes(key);
     const borrados = esLista ? borradosAProposito.current[key] || new Set() : undefined;
     // ¿Sigue siendo esta la versión más nueva de este aparato?
-    const sigueVigente = () => porSubir.current[key] === valor;
+    let mia = valor;
+    const sigueVigente = () => porSubir.current[key] === mia;
+    // Al juntar con la nube, lo junto pasa a ser "la versión de este aparato":
+    // se apunta y se enseña. Antes solo vivía en esta subida; si fallaba, el
+    // reintento subía la versión SIN juntar y borraba lo del otro aparato.
+    const adoptar = (junto) => {
+      const previa = mia;
+      const vigente = sigueVigente();
+      mia = junto;
+      if (vigente) {
+        porSubir.current[key] = junto;
+      } else if (porSubir.current[key] !== undefined) {
+        // Detrás ya viene OTRA versión de este aparato, hecha sobre la lista
+        // de antes. Si se subiera tal cual, lo que cambió el otro aparato
+        // parecería cambio de éste y se regresaba (20 nov 2026: un pedido en
+        // "Avisar" volvió a "Pendiente"). Se le pone a lo junto solo lo que
+        // esa versión cambió respecto a la que se estaba subiendo.
+        porSubir.current[key] = juntarClave(key, normalizarComoPantalla(key, previa), porSubir.current[key], junto, borrados);
+      } else return;
+      apuntarPendiente(key, porSubir.current[key]);
+      aplicarClave(key, JSON.stringify(porSubir.current[key]));
+    };
     // Red de seguridad: en las listas principales, lo que estaba en la nube
     // y aquí "falta" sin que nadie lo eliminara se vuelve a poner antes de
     // subir. Nunca se sube una lista con huecos.
@@ -15359,10 +15649,11 @@ export default function App() {
           const hora = horas && horas[key];
           if (hora) {
             const enNube = await almacen.get(key);
-            const junto = fusionarVersiones(null, JSON.parse(rawAGuardar), enNube ? JSON.parse(enNube.value) : undefined, borrados);
+            const junto = juntarClave(key, null, JSON.parse(rawAGuardar), enNube ? JSON.parse(enNube.value) : undefined, borrados);
             rawAGuardar = JSON.stringify(junto);
             conocida = { raw: enNube ? enNube.value : "null", hora };
             baseNube.current[key] = conocida;
+            adoptar(junto);
           }
         }
         // Si la nube está en la versión que se conoce, basta con subir lo que
@@ -15387,32 +15678,15 @@ export default function App() {
         // La base pasa por el mismo acomodo que lo de pantalla, para que solo
         // cuente como "cambiado" lo que de verdad se editó.
         const valorBase = conocida ? normalizarComoPantalla(key, JSON.parse(conocida.raw)) : null;
-        let junto = fusionarVersiones(valorBase, JSON.parse(rawAGuardar), valorNube, borrados);
-        // Si se juntaron pagos de dos aparatos, lo pagado y el saldo se sacan
-        // de nuevo de la lista de pagos, que es la que manda.
-        if (key === "pedidos" && Array.isArray(junto)) junto = junto.map(recalcularPagado);
+        // En los pedidos, además, el total y el saldo se sacan de nuevo.
+        const junto = juntarClave(key, valorBase, JSON.parse(rawAGuardar), valorNube, borrados, (p) =>
+          toast.warning(`Ojo con el pedido ${deQuien(p)}: lo cobraron en dos aparatos. Suma ${money(p.pagado)} y el total es ${money(p.total)}. Revísalo.`, { id: "doble-" + p.id, duration: 30000 }));
         rawAGuardar = JSON.stringify(junto);
         // La hora del choque es de ANTES de bajar el valor: nunca es más nueva
         // que él; si alguien guardó en medio, se vuelve a chocar y a juntar.
         baseNube.current[key] = { raw: enNube ? enNube.value : "null", hora: r.updatedAt };
         // Se enseña ya lo junto (con el cambio del otro).
-        if (sigueVigente()) aplicarClave(key, rawAGuardar);
-        else if (porSubir.current[key] !== undefined) {
-          // Detrás ya viene OTRA versión de este aparato, hecha sobre la misma
-          // lista vieja. Si se subiera tal cual, se compararía contra la nube
-          // nueva y lo que cambió el otro aparato parecería cambio de éste:
-          // se regresaba (20 nov 2026: Pepe puso un pedido en "Avisar", el
-          // iPad estaba atrasado, se marcaron dos cosas seguidas y el pedido
-          // volvió a "Pendiente"). Se le junta lo de la nube con la MISMA base
-          // vieja y también se enseña, para que lo que se haga después ya
-          // salga de la lista al día.
-          const masNueva = porSubir.current[key];
-          let rebasada = fusionarVersiones(valorBase, masNueva, junto, borrados);
-          if (key === "pedidos" && Array.isArray(rebasada)) rebasada = rebasada.map(recalcularPagado);
-          porSubir.current[key] = rebasada;
-          apuntarPendiente(key, rebasada);
-          aplicarClave(key, JSON.stringify(rebasada));
-        }
+        adoptar(junto);
         console.warn(`"${key}" cambió en otro aparato; se juntaron los cambios.`);
       } catch (e) {
         if (++fallos > 2 || !sigueVigente()) throw e;
@@ -15430,7 +15704,7 @@ export default function App() {
     if (horasVistas.current && guardado && guardado.updatedAt) {
       horasVistas.current[key] = guardado.updatedAt;
     }
-    return rawAGuardar;
+    return { subido: rawAGuardar, version: mia };
   };
 
   // La fila de subida de una clave: sube la versión más nueva hasta que la
@@ -15455,13 +15729,13 @@ export default function App() {
       while (hayPendiente(key) && esMia()) {
         const valor = porSubir.current[key];
         try {
-          const subido = await subirUna(key, valor);
+          const { subido, version } = await subirUna(key, valor);
           if (!esMia()) return;
           // La nube confirmó algo: el reloj del letrero vuelve a empezar. Antes
           // contaba desde el PRIMER cambio y, con varios cambios seguidos que
           // sí se subían, avisaba de un problema que no existía.
-          if (porSubir.current[key] !== valor) setNubePendiente((prev) => ({ ...prev, [key]: { desde: Date.now(), fallo: false } }));
-          if (porSubir.current[key] === valor) {
+          if (porSubir.current[key] !== version) setNubePendiente((prev) => ({ ...prev, [key]: { desde: Date.now(), fallo: false } }));
+          if (porSubir.current[key] === version) {
             // Confirmado por la nube: ahora sí se borra el apunte.
             delete porSubir.current[key];
             pendientesLocales.borrar(key);
@@ -15501,6 +15775,9 @@ export default function App() {
       return;
     }
     porSubir.current[key] = value;
+    // Si quedaba algo de la vez pasada sin recuperar, se junta aquí mismo: este
+    // guardado le caía encima y se perdía.
+    if (recuperarUna(key)) return;
     escriturasEnVuelo.current[key] = 1;
     marcarPendiente(key, nubePendiente[key]?.fallo);
     apuntarPendiente(key, value);
@@ -15540,25 +15817,44 @@ export default function App() {
 
   // Al abrir la app (ya leída la nube), se recupera lo que quedó sin subir la
   // vez anterior y se sube juntándolo con lo que haya cambiado mientras.
-  const recuperarPendientes = async () => {
-    const guardados = await pendientesLocales.todos();
-    const claves = Object.keys(guardados).filter((k) => CLAVES_NUBE.includes(k));
-    if (!claves.length) return;
-    for (const k of claves) {
-      const reg = guardados[k];
-      if (!reg || typeof reg.value !== "string") continue;
-      if (!leidasDeLaNube.current.has(k)) continue; // se intentará al siguiente arranque
-      if (hayPendiente(k)) continue;
-      // La base es la versión de la que salió el cambio: así, al chocar con
-      // la nube actual, se junta bien y no se pisa lo que otros hicieron.
+  //
+  // Se junta y se ENSEÑA de inmediato, antes de que alguien toque otra cosa:
+  // antes solo se iba subiendo, la pantalla seguía sin ese cobro, y el
+  // siguiente cambio lo borraba.
+  const sinRecuperar = useRef({}); // clave -> apunte de la vez pasada
+  const recuperarUna = (k) => {
+    const reg = sinRecuperar.current[k];
+    if (!reg || !leidasDeLaNube.current.has(k)) return false;
+    delete sinRecuperar.current[k];
+    if (Array.isArray(reg.borrados) && reg.borrados.length) marcarBorrados(k, reg.borrados);
+    const mio = JSON.parse(reg.value);
+    const conocida = baseNube.current[k];
+    if (hayPendiente(k) || conocida) {
+      // La base es la versión de la que salió el cambio: así se junta bien y
+      // no se pisa lo que otros hicieron mientras tanto.
+      const ahora = hayPendiente(k) ? porSubir.current[k] : normalizarComoPantalla(k, JSON.parse(conocida.raw));
+      const deDonde = reg.base ? normalizarComoPantalla(k, JSON.parse(reg.base.raw)) : null;
+      porSubir.current[k] = juntarClave(k, deDonde, mio, ahora == null ? undefined : ahora, borradosAProposito.current[k]);
+      apuntarPendiente(k, porSubir.current[k]);
+      aplicarClave(k, JSON.stringify(porSubir.current[k]));
+    } else {
       baseNube.current[k] = reg.base || null;
-      if (Array.isArray(reg.borrados) && reg.borrados.length) marcarBorrados(k, reg.borrados);
-      porSubir.current[k] = JSON.parse(reg.value);
+      porSubir.current[k] = mio;
       restaurados.current.add(k);
-      escriturasEnVuelo.current[k] = 1;
-      marcarPendiente(k, false);
-      correrSubida(k);
     }
+    escriturasEnVuelo.current[k] = 1;
+    marcarPendiente(k, false);
+    correrSubida(k);
+    return true;
+  };
+  const recuperarPendientes = async (apuntes) => {
+    const guardados = await (apuntes || pendientesLocales.todos());
+    const claves = Object.keys(guardados).filter((k) => CLAVES_NUBE.includes(k) && typeof guardados[k]?.value === "string");
+    if (!claves.length) return;
+    // La que todavía no se pudo leer de la nube espera aquí y se recupera en
+    // cuanto se lea (ver revisarCambios).
+    for (const k of claves) sinRecuperar.current[k] = guardados[k];
+    for (const k of claves) recuperarUna(k);
     showToast("Se están subiendo cambios que habían quedado pendientes", "ok");
   };
 
@@ -15638,7 +15934,10 @@ export default function App() {
       return { ...p, abonos, actualizadoPor: yo.nombre, actualizadoPorEmail: yo.email, actualizadoEn: ahora };
     });
   };
+  const pedidosSinLeer = () => nubeActiva && !leidasDeLaNube.current.has("pedidos");
   const guardarPedidos = (lista) => {
+    // Sin haber leído la lista no se guarda: que tampoco parezca guardado.
+    if (pedidosSinLeer()) { showToast("Todavía no se terminan de cargar los pedidos; no se guardó", "error"); return; }
     const firmada = firmarCambios(lista);
     anotar(movimientosDePedidos(pedidosRef.current, firmada));
     pedidosRef.current = firmada;
@@ -15761,7 +16060,7 @@ export default function App() {
       }
       return nuevo;
     };
-    guardarPedidos(pedidos.map(sincronizar));
+    guardarPedidos(pedidosRef.current.map(sincronizar));
     guardarPresupuestos(presupuestos.map(sincronizar));
     showToast("Cliente actualizado en todos sus pedidos");
   };
@@ -15783,7 +16082,7 @@ export default function App() {
 
   const marcarPaelleraDevuelta = (pedidoId, itemId) => {
     guardarPedidos(
-      pedidos.map((p) =>
+      pedidosRef.current.map((p) =>
         p.id === pedidoId
           ? { ...p, items: p.items.map((it) => (it.id === itemId ? { ...it, paelleraDevuelta: true } : it)) }
           : p
@@ -15792,12 +16091,12 @@ export default function App() {
   };
 
   const cambiarEstadoPedido = (pedidoId, estado) => {
-    const estadoAnterior = (pedidos.find((p) => p.id === pedidoId) || {}).estado || "pendiente";
+    const estadoAnterior = (pedidosRef.current.find((p) => p.id === pedidoId) || {}).estado || "pendiente";
     let pedidoActualizado = null;
     let cobroPendiente = null;
     let cobroQuitado = 0;
     guardarPedidos(
-      pedidos.map((p) => {
+      pedidosRef.current.map((p) => {
         if (p.id !== pedidoId) return p;
         let nuevo = { ...p, estado };
         // Antes, al entregar se daba por cobrado en efectivo lo que faltara.
@@ -15806,13 +16105,12 @@ export default function App() {
         // nadie volvía a revisarlo. Ahora se pregunta cómo se cerró, y las
         // transferencias quedan marcadas hasta verlas en el banco.
         if (estado === "entregado") {
-          const faltante = Math.round((p.total - sumaAbonos(p.abonos)) * 100) / 100;
-          if (faltante > 0.5) cobroPendiente = { pedido: nuevo, faltante };
+          const faltante = saldoDe(p.total, sumaAbonos(p.abonos));
+          if (faltante > 0) cobroPendiente = { pedido: nuevo, faltante };
         } else if ((p.abonos || []).some((a) => a.alEntregar)) {
           const abonos = sinCobroAutomatico(p.abonos);
-          const pagado = sumaAbonos(abonos);
-          cobroQuitado = sumaAbonos(p.abonos) - pagado;
-          nuevo = { ...nuevo, abonos, pagado, saldo: Math.max(redondear2(p.total - pagado), 0), estadoPago: estadoPagoDe(pagado, p.total) };
+          cobroQuitado = sumaAbonos(p.abonos) - sumaAbonos(abonos);
+          nuevo = conAbonos(nuevo, abonos);
         }
         pedidoActualizado = nuevo;
         return nuevo;
@@ -15846,9 +16144,15 @@ export default function App() {
   // "nada" si el cliente todavía debe.
   const cerrarCobroEntrega = (comoPago) => {
     if (!cobroModal) return;
-    const { pedido, faltante } = cobroModal;
+    // Lo que debe AHORA: mientras la ventana estaba abierta, otro aparato pudo
+    // cobrarlo, y se apuntaba dos veces.
+    const pedido = pedidosRef.current.find((p) => p.id === cobroModal.pedido.id);
     setCobroModal(null);
-    if (comoPago !== "nada") {
+    if (!pedido) { showToast("Ese pedido ya no está: lo borraron en otro aparato", "aviso"); return; }
+    const faltante = saldoDe(pedido.total, sumaAbonos(pedido.abonos));
+    if (faltante <= 0) {
+      showToast("Ya estaba cobrado en otro aparato: no se apuntó otra vez", "aviso");
+    } else if (comoPago !== "nada") {
       const abono = {
         id: uid(),
         monto: faltante,
@@ -15858,11 +16162,9 @@ export default function App() {
         // el banco: es justo el caso de "ya te mandé" que no siempre llega.
         porConfirmar: comoPago === "transferencia",
       };
-      const lista = pedidos.map((p) => {
+      const lista = pedidosRef.current.map((p) => {
         if (p.id !== pedido.id) return p;
-        const abonos = [...(p.abonos || []), abono];
-        const pagado = sumaAbonos(abonos);
-        return { ...p, abonos, pagado, saldo: Math.max(p.total - pagado, 0), estadoPago: estadoPagoDe(pagado, p.total) };
+        return conAbonos(p, [...(p.abonos || []), abono]);
       });
       guardarPedidos(lista);
       showToast(
@@ -15883,17 +16185,16 @@ export default function App() {
   // ese dinero entró y con qué método.
   const saldarPedido = (pedidoId, metodo) => {
     setSaldarId(null);
-    const pedido = pedidos.find((p) => p.id === pedidoId);
+    const pedido = pedidosRef.current.find((p) => p.id === pedidoId);
     if (!pedido) return;
-    const falta = Math.round(((pedido.total || 0) - (pedido.pagado || 0)) * 100) / 100;
-    if (falta <= 0) return;
+    const falta = saldoDe(pedido.total, sumaAbonos(pedido.abonos));
+    if (falta <= 0) { showToast("Ese pedido ya estaba pagado", "aviso"); return; }
     const abonos = [...(pedido.abonos || []), { id: uid(), monto: falta, metodo, fecha: todayISO() }];
-    const pagado = sumaAbonos(abonos);
     guardarPedidos(
-      pedidos.map((p) =>
+      pedidosRef.current.map((p) =>
         p.id !== pedidoId
           ? p
-          : { ...p, abonos, pagado, saldo: Math.max(0, (p.total || 0) - pagado), estadoPago: estadoPagoDe(pagado, p.total || 0) }
+          : conAbonos(p, abonos)
       )
     );
     showToast(`Cobrado ${money(falta)} de ${pedido.clienteNombre} (${METODO_PAGO_LABEL[metodo].toLowerCase()})`);
@@ -15901,13 +16202,17 @@ export default function App() {
 
   const confirmarTransferencia = (pedidoId, abonoId) => {
     guardarPedidos(
-      pedidos.map((p) =>
+      pedidosRef.current.map((p) =>
         p.id !== pedidoId
           ? p
           : { ...p, abonos: (p.abonos || []).map((a) => (a.id === abonoId ? { ...a, porConfirmar: false } : a)) }
       )
     );
     showToast("Confirmado, ya cayó el dinero");
+  };
+  const transferenciaNoLlego = (pedidoId, abonoId) => {
+    guardarPedidos(pedidosRef.current.map((p) => (p.id !== pedidoId ? p : conAbonos(p, (p.abonos || []).filter((a) => !(a.id === abonoId && a.porConfirmar))))));
+    showToast("Se quitó ese pago: el pedido queda debiendo", "aviso");
   };
 
   // Deja constancia de que a ese pedido ya se le mandó ESE aviso. Con eso la
@@ -15919,7 +16224,7 @@ export default function App() {
   // lo trata como mensaje repetido.
   const apuntarAvisoEnviado = (pedidoId, tipo) => {
     guardarPedidos(
-      pedidos.map((p) =>
+      pedidosRef.current.map((p) =>
         p.id !== pedidoId
           ? p
           : {
@@ -16085,14 +16390,31 @@ export default function App() {
   const [salidaPendiente, setSalidaPendiente] = useState(null);
   const formAlAbrir = useRef(null);
   const yaSeGuardo = useRef(false);
+  // Con qué comparar al abrir algo que YA trae cambios (un borrador recuperado
+  // o una copia): si se comparara consigo mismo, se perdería sin preguntar.
+  const abrirCon = useRef(null);
+  const cobroAMedias = useRef(false);
   useEffect(() => {
-    formAlAbrir.current = view === "nuevo" ? JSON.stringify(form) : null;
+    const previo = abrirCon.current;
+    abrirCon.current = null;
+    formAlAbrir.current = view !== "nuevo" ? null : previo ? previo.alAbrir : JSON.stringify(form);
     yaSeGuardo.current = false;
     // eslint-disable-next-line
   }, [view, form.pedidoId]);
   // Primero se cierra el formulario y, ya cerrado, se abre lo del aviso.
   const salirDelFormY = (accion) => { cancelarForm(); setTimeout(accion, 50); };
-  const hayCambiosSinGuardar = () => view === "nuevo" && JSON.stringify(form) !== formAlAbrir.current;
+  const hayCambiosSinGuardar = () => view === "nuevo" && (cobroAMedias.current || JSON.stringify(form) !== formAlAbrir.current);
+  // Si otro aparato cambia el pedido que está abierto y aquí no se ha tocado
+  // nada, se enseña al día. Si ya hay cambios, se juntan al guardar.
+  useEffect(() => {
+    if (view !== "nuevo" || formModo !== "pedido" || !form.pedidoId || !form.original || yaSeGuardo.current) return;
+    const ahora = pedidos.find((p) => p.id === form.pedidoId);
+    if (!ahora || ahora === form.original || igual(ahora, form.original) || hayCambiosSinGuardar()) return;
+    const alDia = formDePedido(ahora);
+    formAlAbrir.current = JSON.stringify(alDia);
+    setForm(alDia);
+    // eslint-disable-next-line
+  }, [pedidos]);
   const desdeAviso = (accion) => {
     if (view !== "nuevo") { accion(); return; }
     // Un pedido de la página en revisión todavía no está en la lista.
@@ -16231,33 +16553,7 @@ export default function App() {
   };
 
   const irAEditar = (pedido) => {
-    setForm({
-      pedidoId: pedido.id,
-      folio: pedido.folio || null,
-      clienteId: pedido.clienteId,
-      clienteNombre: pedido.clienteNombre,
-      clienteTelefono: pedido.clienteTelefono,
-      clienteDireccion: pedido.direccion,
-      clienteUbicacion: pedido.ubicacion,
-      items: pedido.items,
-      fecha: pedido.fecha,
-      hora: pedido.hora,
-      entrega: pedido.entrega,
-      direccion: pedido.direccion,
-      ubicacion: pedido.ubicacion || "",
-      envio: String(pedido.envio || pedido.costoRecoleccion || 0),
-      recogerPaellera: !!pedido.recogerPaellera,
-      costoRecoleccion: String(pedido.envio || pedido.costoRecoleccion || 0),
-      descuentoEnvio: pedido.descuentoEnvio || 0,
-      descuentoRecoleccion: pedido.descuentoRecoleccion || 0,
-      mostrarPrecioNormal: !!pedido.mostrarPrecioNormal,
-      iva: !!pedido.iva,
-      abonos: pedido.abonos || [],
-      estado: pedido.estado || "pendiente",
-      notas: pedido.notas,
-      terminos: pedido.terminos || TERMINOS_DEFAULT,
-      createdAt: pedido.createdAt,
-    });
+    setForm(formDePedido(pedido));
     setFormModo("pedido");
     setFormOrigen(view === "nuevo" ? formOrigen : view);
     setError("");
@@ -16443,10 +16739,13 @@ export default function App() {
     const vacio = !form.clienteId && !(form.items || []).length && !(form.notas || "").trim();
     if (vacio) return;
     if (formGuardado.current && formGuardado.current === JSON.stringify(form)) { olvidarBorrador(); return; }
+    // Solo mirar un pedido no deja borrador. El de la página sí, aunque no se
+    // haya tocado: está apartado y hay que poder retomarlo.
+    if (JSON.stringify(form) === formAlAbrir.current && !(form.webId && !form.pedidoId)) { olvidarBorrador(); return; }
     try {
       window.localStorage.setItem(
         BORRADOR,
-        JSON.stringify({ guardadoEl: Date.now(), modo: formModo, origen: formOrigen, form })
+        JSON.stringify({ guardadoEl: Date.now(), modo: formModo, origen: formOrigen, form, alAbrir: formAlAbrir.current })
       );
     } catch { /* si el aparato no deja guardar, se sigue trabajando igual */ }
   }, [form, view, formModo, formOrigen]);
@@ -16454,13 +16753,39 @@ export default function App() {
   // opciones.saltarAviso lo manda el propio aviso de "no hay hechas" al
   // aceptar. Es un objeto y no un true a secas porque el botón de guardar
   // pasa su evento de clic como primer argumento, y ese evento es truthy.
+  const opcionesGuardar = useRef({});
+  // Preguntas antes de guardar: lo borraron en otro aparato, el envío va en
+  // $0, o alguien más ya registró un cobro de este pedido.
+  const [pedidoBorrado, setPedidoBorrado] = useState(false);
+  const [envioEnCero, setEnvioEnCero] = useState(false);
+  const [cobroRepetido, setCobroRepetido] = useState(null);
+  const seguirGuardando = (mas) => guardarPedidoForm({ ...opcionesGuardar.current, ...mas });
   const guardarPedidoForm = (opciones) => {
     if (!form.clienteId) { setError("Selecciona o crea un cliente para continuar."); return; }
     if (form.items.length === 0) { setError("Añade al menos una paella o un platillo."); return; }
-    if (form.entrega && !form.ubicacion.trim() && !form.direccion.trim()) { setError("Agrega la ubicación o una referencia para la entrega."); return; }
+    if (form.entrega && !(form.ubicacion || "").trim() && !(form.direccion || "").trim()) { setError("Agrega la ubicación o una referencia para la entrega."); return; }
+    if (pedidosSinLeer()) { setError("Todavía no se cargan los pedidos de la nube y no se puede guardar. No cierres esto: revisa tu internet e intenta otra vez en un momento."); return; }
+    // Lo ya contestado viaja de una pregunta a la siguiente (y también si se
+    // pidió el recibo: se perdía al pasar por "Las hago, guárdalo").
+    opcionesGuardar.current = opciones || {};
 
     const esNuevo = !form.pedidoId;
-    const anteriorPedido = form.pedidoId ? pedidos.find((p) => p.id === form.pedidoId) : null;
+    // El pedido como está en este momento, no como estaba al abrirlo.
+    const listaAhora = pedidosRef.current;
+    const anteriorPedido = form.pedidoId ? listaAhora.find((p) => p.id === form.pedidoId) : null;
+    const reponer = !!form.pedidoId && !anteriorPedido;
+    if (reponer && opciones?.reponer !== true) { setPedidoBorrado(true); return; }
+    if (esNuevo && form.webId && listaAhora.some((p) => p.webId === form.webId)) {
+      setError("Este pedido de la página ya lo aceptaron en otro aparato. Búscalo en la Agenda.");
+      return;
+    }
+
+    // A domicilio y en $0: casi siempre es que se olvidó ponerlo.
+    const yaIbaADomicilio = !!(form.original || anteriorPedido)?.entrega;
+    if (
+      form.entrega && envioBrutoDe(form) <= 0 && !pctDescuento(form.descuentoEnvio) && !yaIbaADomicilio &&
+      !esPedidoViejo(form.fecha) && opciones?.envioRevisado !== true
+    ) { setEnvioEnCero(true); return; }
 
     // ¿Se está vendiendo algo que no está hecho? Se avisa, no se prohíbe: casi
     // siempre la respuesta es "sí, ahorita las hago", y un pedido que no se
@@ -16478,8 +16803,35 @@ export default function App() {
     }
     setConfirmarFecha(null);
 
-    if (opciones?.saltarAviso !== true && tocaElAlmacen(form.fecha)) {
-      const faltan = faltanteDeHechas(form.items, config.extras || [], anteriorPedido && anteriorPedido.descontoAlmacen !== false ? anteriorPedido.items : []);
+    // Lo que se editó aquí, junto con lo que otro aparato haya hecho mientras
+    // el pedido estaba abierto (un pago, un cambio de estado…).
+    let campos = camposDePedido(form);
+    campos.abonos = campos.abonos.filter((a) => !(a.alEntregar && !(parseFloat(a.monto) > 0)));
+    if (anteriorPedido) {
+      const alAbrir = form.original || anteriorPedido;
+      campos = juntarEdicion(alAbrir, campos, anteriorPedido);
+      const deAntes = new Set((alAbrir.abonos || []).map((a) => a.id));
+      const deAqui = new Set((form.abonos || []).map((a) => a.id));
+      const mios = campos.abonos.filter((a) => deAqui.has(a.id) && !deAntes.has(a.id));
+      const ajenos = campos.abonos.filter((a) => !deAqui.has(a.id) && !deAntes.has(a.id));
+      const deMas = () => redondear2(sumaAbonos(campos.abonos) - totalDe(campos));
+      if (mios.length && ajenos.length && deMas() > 0.5) {
+        // El cobro que puso la app sola al entregar cede ante el de verdad.
+        const solo = mios.find((a) => a.alEntregar);
+        if (solo) {
+          const queda = Math.max(redondear2((parseFloat(solo.monto) || 0) - deMas()), 0);
+          campos.abonos = campos.abonos.map((a) => (a.id === solo.id ? { ...a, monto: queda } : a)).filter((a) => a.id !== solo.id || queda > 0.5);
+        }
+        const aMano = mios.filter((a) => !a.alEntregar);
+        if (aMano.length && deMas() > 0.5) {
+          if (opciones?.cobroRevisado === "mismo") campos.abonos = campos.abonos.filter((a) => !aMano.some((x) => x.id === a.id));
+          else if (opciones?.cobroRevisado !== "otro") { setCobroRepetido({ mios: aMano, ajenos }); return; }
+        }
+      }
+    }
+
+    if (opciones?.saltarAviso !== true && tocaElAlmacen(campos.fecha)) {
+      const faltan = faltanteDeHechas(campos.items, config.extras || [], anteriorPedido && anteriorPedido.descontoAlmacen !== false ? anteriorPedido.items : []);
       if (faltan.length > 0) { setFaltaHechas(faltan); return; }
     }
     setFaltaHechas(null);
@@ -16488,62 +16840,35 @@ export default function App() {
     if (yaSeGuardo.current) return;
     yaSeGuardo.current = true;
 
-    const total = totalDe(form);
-    const abonos = form.abonos || [];
-    const pagado = sumaAbonos(abonos);
-    const saldo = Math.max(redondear2(total - pagado), 0);
-
-    const pedidoObj = {
+    // Al editar se conserva su número (y su año); al crear, el que sigue de
+    // este año. Uno repuesto recupera el suyo si nadie más lo tomó.
+    const deDonde = anteriorPedido || (reponer ? form.original || { folio: form.folio } : null);
+    const folioLibre = !!deDonde?.folio && (!reponer || !listaAhora.some((p) => p.folio === deDonde.folio && (p.folioAnio || null) === (deDonde.folioAnio || null)));
+    const pedidoObj = conAbonos({
+      // Lo que no se edita aquí (avisos ya mandados, de dónde vino…) se conserva.
+      ...(deDonde || {}),
       id: form.pedidoId || uid(),
-      // Al editar se conserva su número (y su año); al crear, el que sigue de este año.
-      ...((anteriorPedido && anteriorPedido.folio)
-        ? { folio: anteriorPedido.folio, ...(anteriorPedido.folioAnio ? { folioAnio: anteriorPedido.folioAnio } : {}) }
-        : siguienteFolioPedido(pedidos)),
-      clienteId: form.clienteId,
-      clienteNombre: form.clienteNombre,
-      clienteTelefono: form.clienteTelefono,
-      items: form.items,
-      total,
-      fecha: form.fecha,
-      hora: form.hora,
-      entrega: form.entrega,
-      direccion: vamosAlDomicilio(form) ? form.direccion.trim() : "",
-      ubicacion: vamosAlDomicilio(form) ? form.ubicacion.trim() : "",
-      envio: envioBrutoDe(form),
-      recogerPaellera: !!form.recogerPaellera && llevaPaellera(form),
-      costoRecoleccion: recoleccionBrutoDe(form),
-      descuentoEnvio: pctDescuento(form.descuentoEnvio),
-      descuentoRecoleccion: pctDescuento(form.descuentoRecoleccion),
-      mostrarPrecioNormal: !!form.mostrarPrecioNormal,
-      iva: !!form.iva,
-      abonos,
-      pagado,
-      saldo,
-      estadoPago: estadoPagoDe(pagado, total),
+      ...(folioLibre ? { folio: deDonde.folio, ...(deDonde.folioAnio ? { folioAnio: deDonde.folioAnio } : {}) } : siguienteFolioPedido(listaAhora)),
+      ...campos,
+      total: totalDe(campos),
       // Un pedido que se captura con fecha de antes ya se entregó: no tiene
       // sentido nacer "pendiente" y tener que marcarlo a mano uno por uno.
       // Solo al CREARLO: editando uno viejo se respeta lo que diga su estado.
-      estado: esNuevo && esPedidoViejo(form.fecha) ? "entregado" : (form.estado || "pendiente"),
-      notas: form.notas,
-      terminos: form.terminos,
+      estado: esNuevo && esPedidoViejo(campos.fecha) ? "entregado" : campos.estado,
       createdAt: form.createdAt || Date.now(),
-      // Lo que ya se le mandó al cliente de ESTE pedido. Se conserva al editar:
-      // antes se perdía en cada guardado, así que el aviso de "este mensaje ya
-      // se le mandó" se reiniciaba solo y dejaba de frenar los repetidos.
-      ...(anteriorPedido && anteriorPedido.avisosEnviados ? { avisosEnviados: anteriorPedido.avisosEnviados } : {}),
       // De dónde vino (p. ej. "web") y, si es de la página, cuál fila del
       // buzón fue (para enseñar su total al día en "Pedidos web").
-      ...((form.origen || anteriorPedido?.origen) ? { origen: form.origen || anteriorPedido.origen } : {}),
-      ...((form.webId || anteriorPedido?.webId) ? { webId: form.webId || anteriorPedido.webId } : {}),
-      ...(anteriorPedido && anteriorPedido.avisoPagoMonto !== undefined ? { avisoPagoMonto: anteriorPedido.avisoPagoMonto } : {}),
+      ...((form.origen || deDonde?.origen) ? { origen: form.origen || deDonde.origen } : {}),
+      ...((form.webId || deDonde?.webId) ? { webId: form.webId || deDonde.webId } : {}),
       // Si este pedido movió el almacén. Los de días pasados no, porque esa
       // comida ya se compró y se cocinó en su momento.
-      descontoAlmacen: tocaElAlmacen(form.fecha),
-    };
+      descontoAlmacen: tocaElAlmacen(campos.fecha),
+    }, campos.abonos);
+    const pagado = pedidoObj.pagado;
 
-    const nuevaLista = form.pedidoId
-      ? pedidos.map((p) => (p.id === form.pedidoId ? pedidoObj : p))
-      : [pedidoObj, ...pedidos];
+    const nuevaLista = anteriorPedido
+      ? listaAhora.map((p) => (p.id === form.pedidoId ? pedidoObj : p))
+      : [pedidoObj, ...listaAhora];
 
     // Ajustar inventario de desechables: si se edita un pedido, primero se
     // "devuelve" lo que ese pedido consumía antes, luego se descuenta lo nuevo.
@@ -16562,9 +16887,9 @@ export default function App() {
       extrasCat = ajustarHechas(extrasCat, calcularConsumoHechas(anteriorPedido.items, extrasCat), "restaurar");
     }
     if (tocaElAlmacen(pedidoObj.fecha)) {
-      desechables = ajustarStock(desechables, calcularConsumo(form.items, desechables, config.extras), "consumir");
-      ingredientes = ajustarStock(ingredientes, calcularConsumoIngredientes(form.items, ingredientes), "consumir");
-      extrasCat = ajustarHechas(extrasCat, calcularConsumoHechas(form.items, extrasCat), "consumir");
+      desechables = ajustarStock(desechables, calcularConsumo(pedidoObj.items, desechables, config.extras), "consumir");
+      ingredientes = ajustarStock(ingredientes, calcularConsumoIngredientes(pedidoObj.items, ingredientes), "consumir");
+      extrasCat = ajustarHechas(extrasCat, calcularConsumoHechas(pedidoObj.items, extrasCat), "consumir");
     }
     guardarConfig({ ...config, desechables, ingredientes, extras: extrasCat });
 
@@ -16599,10 +16924,12 @@ export default function App() {
     // resumen de un pedido de febrero, o avisarle que "ya está listo", no
     // tiene sentido y solo estorba capturando meses pasados. El del pago sí
     // se conserva: cobrar un pedido viejo sí pasa.
-    const abonoNuevo = anteriorPedido ? pagado - (anteriorPedido.pagado || 0) : 0;
+    // Solo dinero visto: una transferencia por confirmar no es pago recibido.
+    const abonoNuevo = anteriorPedido ? redondear2(pagadoSeguro(pedidoObj) - pagadoSeguro(anteriorPedido)) : 0;
+    const entregado = pedidoObj.estado === "entregado";
     const viejo = esPedidoViejo(pedidoObj.fecha);
     if (pedidoObj.clienteTelefono) {
-      if (opciones?.conRecibo === true && pagado > 0) {
+      if (opciones?.conRecibo === true && pagado > 0 && !sumaPorConfirmar(pedidoObj.abonos)) {
         // Pidió el recibo con el pago sin guardar: ya guardado, se le ofrece.
         setAvisoModal({ pedido: pedidoObj, tipo: "pago", abono: abonoNuevo > 0 ? abonoNuevo : pagado });
       } else if (viejo && abonoNuevo > 0) {
@@ -16611,19 +16938,19 @@ export default function App() {
         /* nada: es historia, no hay a quién avisarle */
       } else if (esNuevo) {
         setAvisoModal({ pedido: pedidoObj, tipo: "nuevo" });
+      } else if (anteriorPedido && anteriorPedido.estado !== "avisado" && pedidoObj.estado === "avisado") {
+        setAvisoModal({ pedido: pedidoObj, tipo: "avisado" });
+      } else if (anteriorPedido && anteriorPedido.estado !== "entregado" && entregado) {
+        setAvisoModal({ pedido: pedidoObj, tipo: "entregado" });
       } else if (
         // Pedido de la página que todavía no recibe nada: al aceptarlo entra
         // a la lista y se abre para editar, así que al guardarlo ya "no es
         // nuevo" y no se ofrecía la confirmación (le pasó a un cliente real).
         (pedidoObj.origen === "web" || String(pedidoObj.notas || "").startsWith("🌐")) &&
-        !Object.keys(pedidoObj.avisosEnviados || {}).length
+        !entregado && !Object.keys(pedidoObj.avisosEnviados || {}).length
       ) {
         setAvisoModal({ pedido: pedidoObj, tipo: "nuevo" });
-      } else if (anteriorPedido && anteriorPedido.estado !== "avisado" && pedidoObj.estado === "avisado") {
-        setAvisoModal({ pedido: pedidoObj, tipo: "avisado" });
-      } else if (anteriorPedido && anteriorPedido.estado !== "entregado" && pedidoObj.estado === "entregado") {
-        setAvisoModal({ pedido: pedidoObj, tipo: "entregado" });
-      } else if (cambioQueLeImporta(anteriorPedido, pedidoObj)) {
+      } else if (!entregado && cambioQueLeImporta(anteriorPedido, pedidoObj)) {
         // Va ANTES que el pago: si en el mismo guardado cambió el pedido y
         // entró dinero, el resumen completo dice las dos cosas (los platillos
         // nuevos, el total, lo pagado y lo que falta). El de pago solo diría
@@ -16642,10 +16969,14 @@ export default function App() {
         // algo, guardaba y luego lo regresaba como estaba (Carlos, 1 dic 2026).
         // La ventana ya dice "este mensaje ya se le mandó" y trae "No, ya se
         // enteró", así que no estorba si solo se estaba corrigiendo algo.
+        // Solo los que todavía son ciertos: a uno ya entregado no se le manda
+        // "ya está listo", ni a uno que regresó a pendiente.
+        const vigentes = entregado ? ["entregado"] : pedidoObj.estado === "avisado" ? ["avisado", "cambio"] : ["nuevo", "cambio"];
+        if (pagadoSeguro(pedidoObj) > 0 && !sumaPorConfirmar(pedidoObj.abonos)) vigentes.push("pago");
         const ultimo = Object.entries(pedidoObj.avisosEnviados || {})
-          .filter(([t]) => ["nuevo", "cambio", "pago", "avisado", "entregado"].includes(t))
+          .filter(([t]) => vigentes.includes(t))
           .sort((a, b) => b[1] - a[1])[0];
-        const tipo = ultimo ? ultimo[0] : "nuevo";
+        const tipo = ultimo ? ultimo[0] : vigentes[0];
         const ultimoPago = (pedidoObj.abonos || [])[(pedidoObj.abonos || []).length - 1];
         if (tipo !== "pago" || ultimoPago) {
           setAvisoModal({ pedido: pedidoObj, tipo, ...(tipo === "pago" ? { abono: parseFloat(ultimoPago.monto) || 0 } : {}) });
@@ -16653,21 +16984,22 @@ export default function App() {
       }
     }
 
-    const paellasPropias = form.items.filter((it) => it.tipo === "paella").length;
-    const otrasEnFranja = contarPaellasEnFranja(pedidos, form.fecha, form.hora, form.pedidoId);
+    const paellasPropias = pedidoObj.items.filter((it) => it.tipo === "paella").length;
+    const otrasEnFranja = contarPaellasEnFranja(listaAhora, pedidoObj.fecha, pedidoObj.hora, pedidoObj.id);
     const totalFranja = otrasEnFranja + paellasPropias;
     const base = form.pedidoId ? "Pedido actualizado" : `Pedido ${fmtFolio(pedidoObj.folio, "#")} guardado`;
-    showToast(base);
+    if (opciones?.conRecibo === true && !pedidoObj.clienteTelefono) showToast("Guardado. Este cliente no tiene teléfono: abre el pedido para bajar su recibo.", "aviso");
+    else showToast(base);
     // La alerta de demasiadas paellas en una franja de horario se muestra en
     // su propia ventana (no en el toast, que desaparece solo y es fácil de
     // no ver a tiempo para reaccionar).
     if (paellasPropias > 0 && totalFranja > MAX_PAELLAS_POR_FRANJA) {
-      setAlertaFranja({ total: totalFranja, hora: form.hora, fecha: form.fecha });
+      setAlertaFranja({ total: totalFranja, hora: pedidoObj.hora, fecha: pedidoObj.fecha });
     }
   };
 
   const eliminarPedido = () => {
-    const pedido = pedidos.find((p) => p.id === form.pedidoId);
+    const pedido = pedidosRef.current.find((p) => p.id === form.pedidoId);
     // Solo se le devuelve al almacén lo que ese pedido de verdad sacó. Uno de
     // días pasados no sacó nada, así que borrarlo no debe regalar material.
     if (pedido && pedido.descontoAlmacen !== false && tocaElAlmacen(pedido.fecha)) {
@@ -16677,7 +17009,7 @@ export default function App() {
       guardarConfig({ ...config, desechables, ingredientes, extras: extrasCat });
     }
     marcarBorrados("pedidos", [form.pedidoId]);
-    guardarPedidos(pedidos.filter((p) => p.id !== form.pedidoId));
+    guardarPedidos(pedidosRef.current.filter((p) => p.id !== form.pedidoId));
     // Si salió de un presupuesto, ese se puede volver a convertir.
     if (form.pedidoId && presupuestos.some((x) => x.pedidoId === form.pedidoId)) {
       guardarPresupuestos(presupuestos.map((x) => (x.pedidoId === form.pedidoId ? { ...x, convertido: false, pedidoId: null } : x)));
@@ -16687,9 +17019,15 @@ export default function App() {
     showToast("Pedido eliminado");
   };
 
-  const guardarPresupuestoForm = () => {
+  // `siCambio`: lo piden los botones de PDF y WhatsApp; si ya está guardado tal
+  // cual, devuelve el que hay sin volver a guardarlo.
+  const guardarPresupuestoForm = (opciones) => {
     if (!form.clienteId) { setError("Selecciona o crea un cliente para continuar."); return; }
     if (form.items.length === 0) { setError("Añade al menos una paella o un platillo."); return; }
+    if (opciones?.siCambio === true && form.pedidoId && !hayCambiosSinGuardar()) {
+      const igualito = presupuestos.find((p) => p.id === form.pedidoId);
+      if (igualito) return igualito;
+    }
 
     const total = totalDe(form);
     const presupuestoObj = {
@@ -16760,7 +17098,7 @@ export default function App() {
     const total = totalDe(form);
     const nuevoPedido = {
       id: uid(),
-      ...siguienteFolioPedido(pedidos),
+      ...siguienteFolioPedido(pedidosRef.current),
       clienteId: form.clienteId,
       clienteNombre: form.clienteNombre,
       clienteTelefono: form.clienteTelefono,
@@ -16795,7 +17133,7 @@ export default function App() {
       const extrasCat = ajustarHechas(config.extras || [], calcularConsumoHechas(nuevoPedido.items, config.extras || []), "consumir");
       guardarConfig({ ...config, desechables, ingredientes, extras: extrasCat });
     }
-    guardarPedidos([nuevoPedido, ...pedidos]);
+    guardarPedidos([nuevoPedido, ...pedidosRef.current]);
 
     if (form.pedidoId) {
       guardarPresupuestos(presupuestos.map((p) => (p.id === form.pedidoId ? { ...p, convertido: true, pedidoId: nuevoPedido.id } : p)));
@@ -16810,7 +17148,7 @@ export default function App() {
   const aceptarPresupuesto = (pr) => {
     const nuevoPedido = {
       id: uid(),
-      ...siguienteFolioPedido(pedidos),
+      ...siguienteFolioPedido(pedidosRef.current),
       clienteId: pr.clienteId,
       clienteNombre: pr.clienteNombre,
       clienteTelefono: pr.clienteTelefono,
@@ -16844,7 +17182,7 @@ export default function App() {
       const extrasCat = ajustarHechas(config.extras || [], calcularConsumoHechas(nuevoPedido.items, config.extras || []), "consumir");
       guardarConfig({ ...config, desechables, ingredientes, extras: extrasCat });
     }
-    guardarPedidos([nuevoPedido, ...pedidos]);
+    guardarPedidos([nuevoPedido, ...pedidosRef.current]);
     guardarPresupuestos(presupuestos.map((x) => (x.id === pr.id ? { ...x, convertido: true, pedidoId: nuevoPedido.id } : x)));
     showToast(`Aceptado: ya es el pedido ${fmtFolio(nuevoPedido.folio, "#")}`);
   };
@@ -16876,10 +17214,17 @@ export default function App() {
     showToast("Respaldo restaurado correctamente");
   };
 
+  // La ventana de mensajes enseña y manda el pedido como está AHORA, no como
+  // estaba al abrirla. Si lo borraron en otro aparato, se quita.
+  const pedidoDelAviso = avisoModal && pedidos.find((p) => p.id === avisoModal.pedido.id);
+  const avisoVivo = pedidoDelAviso ? { ...avisoModal, pedido: pedidoDelAviso } : null;
+
   // Duplicar el pedido/presupuesto abierto como uno nuevo (misma info, sin folio ni pago).
   const duplicarActual = () => {
+    abrirCon.current = { alAbrir: "" };
     setForm((prev) => ({
       ...prev,
+      original: undefined,
       pedidoId: null,
       folio: null,
       createdAt: null,
@@ -17123,7 +17468,7 @@ export default function App() {
         )}
 
         <div className="af-content">
-          {view === "hoy" && <HoyView clientes={clientes} pedidosHoy={pedidosHoy} pedidos={pedidos} config={config} nombre={nombreUsuario} onAbrir={irAEditar} onMarcarDevuelta={marcarPaelleraDevuelta} onCambiarEstado={cambiarEstadoPedido} onEnviarAvisoWhatsApp={enviarAvisoWhatsApp} avisosPendientes={avisosPendientes} onNuevoPedido={() => goToNuevoPedido()} onNuevoPresupuesto={() => goToNuevoPresupuesto()} showToast={showToast} onConfirmarTransferencia={confirmarTransferencia} onSaldarPedido={setSaldarId} />}
+          {view === "hoy" && <HoyView clientes={clientes} pedidosHoy={pedidosHoy} pedidos={pedidos} config={config} nombre={nombreUsuario} onAbrir={irAEditar} onMarcarDevuelta={marcarPaelleraDevuelta} onCambiarEstado={cambiarEstadoPedido} onEnviarAvisoWhatsApp={enviarAvisoWhatsApp} avisosPendientes={avisosPendientes} onNuevoPedido={() => goToNuevoPedido()} onNuevoPresupuesto={() => goToNuevoPresupuesto()} showToast={showToast} onConfirmarTransferencia={confirmarTransferencia} onTransferenciaNoLlego={transferenciaNoLlego} onSaldarPedido={setSaldarId} />}
           {view === "agenda" && <AgendaView pedidos={pedidos} config={config} onAbrir={irAEditar} onCambiarEstado={cambiarEstadoPedido} onEnviarAvisoWhatsApp={enviarAvisoWhatsApp} avisosPendientes={avisosPendientes} tab={agendaTab} onTab={setAgendaTab} diaEntregados={agendaDia} onDiaEntregados={setAgendaDia} />}
           {view === "buscar" && <BuscarView pedidos={pedidos} config={config} onAbrir={irAEditar} onCambiarEstado={cambiarEstadoPedido} onEnviarAvisoWhatsApp={enviarAvisoWhatsApp} avisosPendientes={avisosPendientes} />}
           {view === "pedidos-web" && <PedidosWebView pendientes={pedidosWeb} recientes={pedidosWebRecientes} onAbrir={setPedidoWebAbierto} pedidos={pedidos} onAbrirPedido={irAEditar} />}
@@ -17190,6 +17535,7 @@ export default function App() {
               onDuplicar={duplicarActual}
               error={error}
               modo={formModo}
+              cobroAMedias={cobroAMedias}
             />
           )}
         </div>
@@ -17202,7 +17548,7 @@ export default function App() {
         {hayNuevaVersion && (
           <button
             className="af-nueva-version"
-            onClick={() => window.location.replace(window.location.pathname + "?v=" + Date.now())}
+            onClick={cambiarDeVersion}
           >
             <Download size={15} /> Hay una versión nueva — toca para actualizar al terminar
           </button>
@@ -17257,7 +17603,7 @@ export default function App() {
             </AlertDialogHeader>
             <AlertDialogFooter>
               <AlertDialogCancel>No, lo cambio</AlertDialogCancel>
-              <AlertDialogAction onClick={() => { setConfirmarFecha(null); guardarPedidoForm({ fechaConfirmada: true }); }}>Sí, así está</AlertDialogAction>
+              <AlertDialogAction onClick={() => { setConfirmarFecha(null); seguirGuardando({ fechaConfirmada: true }); }}>Sí, así está</AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>
@@ -17289,11 +17635,57 @@ export default function App() {
             </div>
             <AlertDialogFooter>
               <AlertDialogCancel>Mejor lo cambio</AlertDialogCancel>
-              <AlertDialogAction onClick={() => { setFaltaHechas(null); guardarPedidoForm({ saltarAviso: true, fechaConfirmada: true }); }}>Las hago, guárdalo</AlertDialogAction>
+              <AlertDialogAction onClick={() => { setFaltaHechas(null); seguirGuardando({ saltarAviso: true, fechaConfirmada: true }); }}>Las hago, guárdalo</AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>
       )}
+
+      <AlertDialog open={pedidoBorrado && view === "nuevo"} onOpenChange={setPedidoBorrado}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogMedia tono="aviso"><TriangleAlert /></AlertDialogMedia>
+            <AlertDialogTitle>Este pedido ya no está</AlertDialogTitle>
+            <AlertDialogDescription>
+              Alguien borró el pedido de <strong className="text-foreground">{form.clienteNombre}</strong> en otro aparato mientras lo tenías abierto. ¿Lo volvemos a poner con tus cambios?
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel onClick={cancelarForm}>Dejarlo borrado</AlertDialogCancel>
+            <AlertDialogAction onClick={() => seguirGuardando({ reponer: true })}>Volver a ponerlo</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog open={envioEnCero && view === "nuevo"} onOpenChange={setEnvioEnCero}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogMedia tono="aviso"><TriangleAlert /></AlertDialogMedia>
+            <AlertDialogTitle>El envío está en $0</AlertDialogTitle>
+            <AlertDialogDescription>Es a domicilio y no tiene costo de envío. Al cliente le llegaría el total sin el envío.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel onClick={() => seguirGuardando({ envioRevisado: true })}>Así va, sin costo</AlertDialogCancel>
+            <AlertDialogAction>Ponerle el costo</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog open={!!cobroRepetido && view === "nuevo"} onOpenChange={(abierto) => { if (!abierto) setCobroRepetido(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogMedia tono="aviso"><Wallet /></AlertDialogMedia>
+            <AlertDialogTitle>¿Es el mismo pago?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {cobroRepetido?.ajenos[0]?.registradoPor || "Otro aparato"} ya registró {money(sumaAbonos(cobroRepetido?.ajenos))} ({metodoDe(cobroRepetido?.ajenos || [])}) de este pedido mientras lo tenías abierto, y tú pusiste {money(sumaAbonos(cobroRepetido?.mios))} ({metodoDe(cobroRepetido?.mios || [])}).
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel onClick={() => seguirGuardando({ cobroRevisado: "otro" })}>Son dos pagos</AlertDialogCancel>
+            <AlertDialogAction onClick={() => seguirGuardando({ cobroRevisado: "mismo" })}>Es el mismo</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <AlertDialog open={!!salidaPendiente && view === "nuevo"} onOpenChange={(abierto) => { if (!abierto) setSalidaPendiente(null); }}>
         <AlertDialogContent>
@@ -17327,10 +17719,21 @@ export default function App() {
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
-              <AlertDialogCancel onClick={() => { olvidarBorrador(); setBorradorPendiente(null); }}>Descartarlo</AlertDialogCancel>
+              <AlertDialogCancel
+                onClick={() => {
+                  const b = borradorPendiente.form;
+                  olvidarBorrador();
+                  setBorradorPendiente(null);
+                  // El de la página estaba apartado: regresa a "Por aceptar".
+                  if (b?.webId && !b.pedidoId) marcarPedidoWeb(b.webId, "nuevo").then(() => refrescarPedidosWebRef.current?.()).catch(() => {});
+                }}
+              >Descartarlo</AlertDialogCancel>
               <AlertDialogAction
                 onClick={() => {
-                  setForm(borradorPendiente.form);
+                  const b = borradorPendiente.form;
+                  abrirCon.current = { alAbrir: borradorPendiente.alAbrir ?? "" };
+                  if (b.webId && !b.pedidoId) webEnRevision.current = { filaId: b.webId };
+                  setForm(b);
                   setFormModo(borradorPendiente.modo || "pedido");
                   setFormOrigen(borradorPendiente.origen && borradorPendiente.origen !== "nuevo" ? borradorPendiente.origen : "hoy");
                   setBorradorPendiente(null);
@@ -17346,9 +17749,9 @@ export default function App() {
       )}
 
       <AvisoPendienteModal
-          aviso={avisoModal}
-          onEnviar={() => { enviarAvisoWhatsApp(avisoModal.pedido, avisoModal.tipo, { abono: avisoModal.abono }); setAvisoModal(null); }}
-          onEnviarConRecibo={() => enviarReciboWhatsApp(avisoModal.pedido, avisoModal.abono)}
+          aviso={avisoVivo}
+          onEnviar={() => { enviarAvisoWhatsApp(avisoVivo.pedido, avisoVivo.tipo, { abono: avisoVivo.abono }); setAvisoModal(null); }}
+          onEnviarConRecibo={() => enviarReciboWhatsApp(avisoVivo.pedido, avisoVivo.abono)}
           subiendo={subiendoRecibo}
           onCerrar={() => setAvisoModal(null)}
         />
