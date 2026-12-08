@@ -2134,6 +2134,10 @@ const sumaAbonos = (abonos) => (abonos || []).reduce((a, x) => a + (parseFloat(x
 // Las transferencias que el cliente DICE que hizo pero que todavía no se ven
 // en el banco ("por confirmar"). En los reportes no cuentan como dinero hasta
 // que se toca "Ya cayó" (Carlos, 27 nov 2026).
+// El cobro que la app puso sola al marcar Entregado en el formulario
+// (`alEntregar`). Si fue un error y el pedido regresa a otro estado, se quita;
+// los que apuntó alguien a mano no se tocan.
+const sinCobroAutomatico = (abonos) => (abonos || []).filter((a) => !a.alEntregar);
 const sumaPorConfirmar = (abonos) => sumaAbonos((abonos || []).filter((a) => a.porConfirmar));
 
 /* ---------------------------------------------------------------------- */
@@ -2302,15 +2306,19 @@ const leerNumero = (texto, enKilos) => {
   return parseFloat(t);
 };
 
-// `enKilos`: se vale cualquier cantidad mayor a cero (medio kilo); el mínimo
-// solo entra si se dejó vacío o en cero.
+// `enKilos`: el mínimo es 1 kg (1.25 o 7.5 sí se valen). El medio kilo solo
+// existe en bacalao y solomillo, y va como platillo aparte con su propio
+// precio: escribir 0.5 en "Bacalao" cobraba $550 en vez de $800 (Carlos, 7 dic
+// 2026). Un pedido viejo que ya traía medio kilo se queda como estaba.
 function NumberField({ value, onChange, min, className, disabled, enKilos, ...resto }) {
   const [text, setText] = useState(String(value));
   useEffect(() => { setText(String(value)); }, [value]);
 
   const commit = () => {
     const v = leerNumero(text, enKilos);
-    const limpio = enKilos && v > 0 ? v : Number.isNaN(v) ? (min != null ? min : 0) : (min != null ? Math.max(min, v) : v);
+    const menosDeUnKilo = enKilos && v > 0 && v < 1 && v !== value;
+    if (menosDeUnKilo) toast.warning("El mínimo es 1 kg. El medio kilo de bacalao y de solomillo está aparte en la lista.", { id: "minimo-kg", duration: 5000, style: { pointerEvents: "none" } });
+    const limpio = menosDeUnKilo ? 1 : enKilos && v > 0 ? v : Number.isNaN(v) ? (min != null ? min : 0) : (min != null ? Math.max(min, v) : v);
     onChange(limpio);
     setText(String(limpio));
   };
@@ -3292,6 +3300,25 @@ function CobroEntregaModal({ cobro, onElegir, onCerrar }) {
           Si eligió transferencia, el pedido queda apuntado como cobrado pero marcado
           <strong> por confirmar</strong>, y sale en Hoy hasta que veas el dinero en el banco.
         </p>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// "Ya me pagaron": el dinero ya entró, solo falta saber cómo.
+function YaMePagaronModal({ pedido, onElegir, onCerrar }) {
+  if (!pedido) return null;
+  return (
+    <Dialog open onOpenChange={(abierto) => { if (!abierto) onCerrar(); }}>
+      <DialogContent className="af-alerta-modal" overlayClassName="af-modal-overlay-center">
+        <div className="af-alerta-icon"><Wallet size={26} /></div>
+        <div className="af-alerta-titulo">¿Cómo te pagaron?</div>
+        <p className="af-alerta-texto">
+          <strong>{pedido.clienteNombre}</strong> debía <strong>{money((pedido.total || 0) - (pedido.pagado || 0))}</strong>.
+        </p>
+        <Button className="w-full" onClick={() => onElegir("transferencia")}>Por transferencia</Button>
+        <Button className="w-full mt-2" onClick={() => onElegir("efectivo")}>En efectivo</Button>
+        <Button variant="secondary" className="w-full mt-2" onClick={onCerrar}>Cancelar</Button>
       </DialogContent>
     </Dialog>
   );
@@ -13678,12 +13705,12 @@ function NuevoPedidoView({ config, clientes, pedidos = [], form, setForm, onAddC
                   form.estado === e.id && "bg-card text-foreground shadow-sm ring-1 ring-foreground/10"
                 )}
                 onClick={() => setForm((p) => {
-                  if (e.id !== "entregado") return { ...p, estado: e.id };
+                  if (e.id !== "entregado") return { ...p, estado: e.id, abonos: sinCobroAutomatico(p.abonos) };
                   // Al entregar, si aún falta saldo, se completa solo en efectivo
                   // (se puede corregir el método justo abajo si fue de otra forma).
                   const yaPagado = sumaAbonos(p.abonos);
                   const faltante = Math.round((total - yaPagado) * 100) / 100;
-                  const abonos = faltante > 0.5 ? [...(p.abonos || []), { id: uid(), monto: faltante, metodo: "efectivo" }] : p.abonos;
+                  const abonos = faltante > 0.5 ? [...(p.abonos || []), { id: uid(), monto: faltante, metodo: "efectivo", alEntregar: true }] : p.abonos;
                   return { ...p, estado: e.id, abonos };
                 })}
               >
@@ -14466,6 +14493,7 @@ export default function App() {
 
   const [alertaFranja, setAlertaFranja] = useState(null); // { total, hora } o null
   const [avisoModal, setAvisoModal] = useState(null); // { pedido, tipo } o null
+  const [saldarId, setSaldarId] = useState(null); // pedido de "Ya me pagaron"
   const [cobroModal, setCobroModal] = useState(null); // { pedido, faltante } o null
   const [verAvisos, setVerAvisos] = useState(false);
   // Campana = novedades: lo que registraron los DEMÁS (del Historial).
@@ -15749,6 +15777,7 @@ export default function App() {
     const estadoAnterior = (pedidos.find((p) => p.id === pedidoId) || {}).estado || "pendiente";
     let pedidoActualizado = null;
     let cobroPendiente = null;
+    let cobroQuitado = 0;
     guardarPedidos(
       pedidos.map((p) => {
         if (p.id !== pedidoId) return p;
@@ -15761,11 +15790,17 @@ export default function App() {
         if (estado === "entregado") {
           const faltante = Math.round((p.total - sumaAbonos(p.abonos)) * 100) / 100;
           if (faltante > 0.5) cobroPendiente = { pedido: nuevo, faltante };
+        } else if ((p.abonos || []).some((a) => a.alEntregar)) {
+          const abonos = sinCobroAutomatico(p.abonos);
+          const pagado = sumaAbonos(abonos);
+          cobroQuitado = sumaAbonos(p.abonos) - pagado;
+          nuevo = { ...nuevo, abonos, pagado, saldo: Math.max(redondear2(p.total - pagado), 0), estadoPago: estadoPagoDe(pagado, p.total) };
         }
         pedidoActualizado = nuevo;
         return nuevo;
       })
     );
+    if (cobroQuitado > 0) showToast(`Se quitó el cobro de ${money(cobroQuitado)} que se puso al entregar`, "aviso");
     // El envío de WhatsApp al avisar/entregar NO se dispara solo aquí: en
     // celular (sobre todo iOS) el navegador bloquea en silencio un
     // window.open que viene del onChange de un <select>, porque no lo cuenta
@@ -15828,12 +15863,13 @@ export default function App() {
   // "Ya me pagaron": se salda lo que faltaba de un pedido entregado. Se apunta
   // como un abono más —no se toca el total— para que quede el rastro de que
   // ese dinero entró y con qué método.
-  const saldarPedido = (pedidoId) => {
+  const saldarPedido = (pedidoId, metodo) => {
+    setSaldarId(null);
     const pedido = pedidos.find((p) => p.id === pedidoId);
     if (!pedido) return;
     const falta = Math.round(((pedido.total || 0) - (pedido.pagado || 0)) * 100) / 100;
     if (falta <= 0) return;
-    const abonos = [...(pedido.abonos || []), { id: uid(), monto: falta, metodo: "efectivo", fecha: todayISO() }];
+    const abonos = [...(pedido.abonos || []), { id: uid(), monto: falta, metodo, fecha: todayISO() }];
     const pagado = sumaAbonos(abonos);
     guardarPedidos(
       pedidos.map((p) =>
@@ -15842,7 +15878,7 @@ export default function App() {
           : { ...p, abonos, pagado, saldo: Math.max(0, (p.total || 0) - pagado), estadoPago: estadoPagoDe(pagado, p.total || 0) }
       )
     );
-    showToast(`Cobrado ${money(falta)} de ${pedido.clienteNombre}`);
+    showToast(`Cobrado ${money(falta)} de ${pedido.clienteNombre} (${METODO_PAGO_LABEL[metodo].toLowerCase()})`);
   };
 
   const confirmarTransferencia = (pedidoId, abonoId) => {
@@ -16038,11 +16074,22 @@ export default function App() {
   }, [view, form.pedidoId]);
   // Primero se cierra el formulario y, ya cerrado, se abre lo del aviso.
   const salirDelFormY = (accion) => { cancelarForm(); setTimeout(accion, 50); };
+  const hayCambiosSinGuardar = () => view === "nuevo" && JSON.stringify(form) !== formAlAbrir.current;
   const desdeAviso = (accion) => {
     if (view !== "nuevo") { accion(); return; }
     // Un pedido de la página en revisión todavía no está en la lista.
-    if (webEnRevision.current || JSON.stringify(form) !== formAlAbrir.current) setSalidaPendiente(() => accion);
+    if (webEnRevision.current || hayCambiosSinGuardar()) setSalidaPendiente(() => accion);
     else salirDelFormY(accion);
+  };
+  // La flecha de regresar y el menú de secciones también preguntan: perdían
+  // el pedido a medias sin avisar.
+  const regresarDelForm = () => {
+    if (hayCambiosSinGuardar()) setSalidaPendiente(() => () => {});
+    else cancelarForm();
+  };
+  const irDesdeMenu = (v) => {
+    if (hayCambiosSinGuardar()) setSalidaPendiente(() => () => irAVistaAhora.current(v));
+    else irAVista(v);
   };
   const irAVistaAhora = useRef(null);
   const irAEditarAhora = useRef(null);
@@ -16972,7 +17019,7 @@ export default function App() {
       <AppSidebar
         secciones={navItems.map((n) => ({ key: n.key, label: n.label, icono: n.icon, badge: n.badge, badgeSuave: n.badgeSuave }))}
         vista={view}
-        onIr={irAVista}
+        onIr={irDesdeMenu}
         usuario={{ nombre: nombreUsuario, email: perfil?.email || "", foto: fotoUsuario }}
         onPerfil={() => setPerfilAbierto(true)}
         onCerrarSesion={cerrarSesion}
@@ -17001,7 +17048,7 @@ export default function App() {
         <div className="af-header">
           {view === "nuevo" ? (
             <div className="af-header-back">
-              <Button variant="ghost" size="icon-sm" onClick={cancelarForm}><CircleArrowLeft size={20} /></Button>
+              <Button variant="ghost" size="icon-sm" aria-label="Regresar" onClick={regresarDelForm}><CircleArrowLeft size={20} /></Button>
               <span className="af-header-title">
                 {formModo === "presupuesto"
                   ? (form.pedidoId ? "Editar presupuesto" : "Nuevo presupuesto")
@@ -17055,7 +17102,7 @@ export default function App() {
         )}
 
         <div className="af-content">
-          {view === "hoy" && <HoyView clientes={clientes} pedidosHoy={pedidosHoy} pedidos={pedidos} config={config} nombre={nombreUsuario} onAbrir={irAEditar} onMarcarDevuelta={marcarPaelleraDevuelta} onCambiarEstado={cambiarEstadoPedido} onEnviarAvisoWhatsApp={enviarAvisoWhatsApp} avisosPendientes={avisosPendientes} onNuevoPedido={() => goToNuevoPedido()} onNuevoPresupuesto={() => goToNuevoPresupuesto()} showToast={showToast} onConfirmarTransferencia={confirmarTransferencia} onSaldarPedido={saldarPedido} />}
+          {view === "hoy" && <HoyView clientes={clientes} pedidosHoy={pedidosHoy} pedidos={pedidos} config={config} nombre={nombreUsuario} onAbrir={irAEditar} onMarcarDevuelta={marcarPaelleraDevuelta} onCambiarEstado={cambiarEstadoPedido} onEnviarAvisoWhatsApp={enviarAvisoWhatsApp} avisosPendientes={avisosPendientes} onNuevoPedido={() => goToNuevoPedido()} onNuevoPresupuesto={() => goToNuevoPresupuesto()} showToast={showToast} onConfirmarTransferencia={confirmarTransferencia} onSaldarPedido={setSaldarId} />}
           {view === "agenda" && <AgendaView pedidos={pedidos} config={config} onAbrir={irAEditar} onCambiarEstado={cambiarEstadoPedido} onEnviarAvisoWhatsApp={enviarAvisoWhatsApp} avisosPendientes={avisosPendientes} tab={agendaTab} onTab={setAgendaTab} diaEntregados={agendaDia} onDiaEntregados={setAgendaDia} />}
           {view === "buscar" && <BuscarView pedidos={pedidos} config={config} onAbrir={irAEditar} onCambiarEstado={cambiarEstadoPedido} onEnviarAvisoWhatsApp={enviarAvisoWhatsApp} avisosPendientes={avisosPendientes} />}
           {view === "pedidos-web" && <PedidosWebView pendientes={pedidosWeb} recientes={pedidosWebRecientes} onAbrir={setPedidoWebAbierto} pedidos={pedidos} onAbrirPedido={irAEditar} />}
@@ -17157,6 +17204,11 @@ export default function App() {
           style={{ "--width": "380px" }}
         />
         <AlertaFranjaModal alerta={alertaFranja} onCerrar={() => setAlertaFranja(null)} />
+        <YaMePagaronModal
+          pedido={saldarId ? pedidos.find((p) => p.id === saldarId) : null}
+          onElegir={(metodo) => saldarPedido(saldarId, metodo)}
+          onCerrar={() => setSaldarId(null)}
+        />
         <CobroEntregaModal
           cobro={cobroModal}
           onElegir={cerrarCobroEntrega}
@@ -17228,7 +17280,7 @@ export default function App() {
             <AlertDialogMedia tono="aviso"><StickyNote /></AlertDialogMedia>
             <AlertDialogTitle>Tienes algo sin guardar</AlertDialogTitle>
             <AlertDialogDescription>
-              Si abres el aviso, se pierde lo que cambiaste{form.clienteNombre ? <> en lo de <strong className="text-foreground">{form.clienteNombre}</strong></> : " aquí"}.
+              Si sales, se pierde lo que cambiaste{form.clienteNombre ? <> en lo de <strong className="text-foreground">{form.clienteNombre}</strong></> : " aquí"}.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
