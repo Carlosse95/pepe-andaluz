@@ -2306,19 +2306,22 @@ const leerNumero = (texto, enKilos) => {
   return parseFloat(t);
 };
 
-// `enKilos`: el mínimo es 1 kg (1.25 o 7.5 sí se valen). El medio kilo solo
-// existe en bacalao y solomillo, y va como platillo aparte con su propio
-// precio: escribir 0.5 en "Bacalao" cobraba $550 en vez de $800 (Carlos, 7 dic
-// 2026). Un pedido viejo que ya traía medio kilo se queda como estaba.
+// `enKilos`: los kilos van enteros, de 1 en 1 (Carlos, 7 dic 2026). El medio
+// kilo solo existe en bacalao y solomillo, y va como platillo aparte con su
+// propio precio. Si se escribe otra cosa se avisa y se queda lo que había. Un
+// pedido viejo que ya traía decimales se queda como estaba.
 function NumberField({ value, onChange, min, className, disabled, enKilos, ...resto }) {
   const [text, setText] = useState(String(value));
   useEffect(() => { setText(String(value)); }, [value]);
 
   const commit = () => {
     const v = leerNumero(text, enKilos);
-    const menosDeUnKilo = enKilos && v > 0 && v < 1 && v !== value;
-    if (menosDeUnKilo) toast.warning("El mínimo es 1 kg. El medio kilo de bacalao y de solomillo está aparte en la lista.", { id: "minimo-kg", duration: 5000, style: { pointerEvents: "none" } });
-    const limpio = menosDeUnKilo ? 1 : enKilos && v > 0 ? v : Number.isNaN(v) ? (min != null ? min : 0) : (min != null ? Math.max(min, v) : v);
+    if (enKilos && v > 0 && !Number.isInteger(v)) {
+      if (v !== value) toast.warning("Los kilos van enteros, de 1 en 1. El medio kilo de bacalao y de solomillo está aparte en la lista.", { id: "kilos-enteros", duration: 5000, style: { pointerEvents: "none" } });
+      setText(String(value));
+      return;
+    }
+    const limpio = Number.isNaN(v) ? (min != null ? min : 0) : (min != null ? Math.max(min, v) : v);
     onChange(limpio);
     setText(String(limpio));
   };
@@ -2361,11 +2364,11 @@ function TextoField({ value, onChange, className, placeholder, list }) {
 function Stepper({ value, onChange, min = 1, step = 1, enKilos }) {
   return (
     <div className="flex items-center gap-2">
-      <button type="button" aria-label="Quitar uno" className="af-stepper-btn" onClick={() => onChange(Math.max(Math.min(min, value), +(value - step).toFixed(2)))}>
+      <button type="button" aria-label="Quitar uno" className="af-stepper-btn" onClick={() => onChange(Math.max(Math.min(min, value), enKilos ? Math.ceil(value) - step : +(value - step).toFixed(2)))}>
         <CircleMinus size={18} />
       </button>
       <NumberField value={value} min={min} enKilos={enKilos} className="af-stepper-input" onChange={onChange} />
-      <button type="button" aria-label="Agregar uno" className="af-stepper-btn" onClick={() => onChange(+(value + step).toFixed(2))}>
+      <button type="button" aria-label="Agregar uno" className="af-stepper-btn" onClick={() => onChange(enKilos ? Math.floor(value) + step : +(value + step).toFixed(2))}>
         <CirclePlus size={18} />
       </button>
     </div>
