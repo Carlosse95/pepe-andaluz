@@ -37,8 +37,8 @@ const pesos = (n: number) => "$" + Math.round(n).toLocaleString("es-MX");
 const hoyMerida = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Merida" }).format(new Date());
 // La hora de ahora en Mérida, "HH:MM".
 const horaMerida = () => new Intl.DateTimeFormat("en-GB", { timeZone: "America/Merida", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date());
-// Para hoy mismo solo hay paellas, croquetas y alioli; lo demás, con un día de
-// anticipación. Y nada sale antes de 45 minutos. La página (menu-web/app.js)
+// Para hoy mismo solo hay paellas, croquetas y alioli; lo demás, con 24
+// horas completas de anticipación. Y nada sale antes de 45 minutos. La página (menu-web/app.js)
 // ya no deja elegirlo; aquí se revisa otra vez, con 5 minutos de tolerancia
 // por lo que tarda en enviarse.
 const MINUTOS_PREPARAR = 45, TOLERANCIA = 5;
@@ -138,9 +138,15 @@ Deno.serve(async (req) => {
 
   // ---------- Datos del cliente ----------
   const nombre = texto(d.nombre, 80);
-  // 10 dígitos, o con la lada de México delante. Un número de otro país no se
-  // recorta: quedaba como el teléfono de otra persona.
-  const telefono = String(d.telefono || "").replace(/\D/g, "").replace(/^(?:521|044|045|52|01)(?=\d{10}$)/, "").slice(0, 20);
+  // México (o una página vieja, que no manda lada): 10 dígitos, como siempre.
+  // Otro país: "+1 3055551234", con su lada, para que WhatsApp sí le llegue.
+  const lada = String(d.lada || "52").replace(/\D/g, "").slice(0, 4) || "52";
+  const digitos = String(d.telefono || "").replace(/\D/g, "").slice(0, 20);
+  const nacional = lada === "52" ? digitos.replace(/^(?:521|044|045|52|01|1)(?=\d{10}$)/, "") :
+    // En Argentina WhatsApp lleva un 9 después de la lada.
+    lada === "54" && digitos.length === 10 ? "9" + digitos : digitos;
+  const telefonoBien = lada === "52" || lada === "1" ? nacional.length === 10 : nacional.length >= 6 && (lada + nacional).length <= 15;
+  const telefono = lada === "52" ? nacional : `+${lada} ${nacional}`;
   const fecha = texto(d.fecha, 10);
   const hora = texto(d.hora, 5);
   const aDomicilio = d.entrega === "domicilio";
@@ -150,7 +156,7 @@ Deno.serve(async (req) => {
   const hoy = hoyMerida();
   const falta =
     nombre.split(" ").filter((x) => x.length > 1).length < 2 ? "Escribe tu nombre completo." :
-    telefono.length !== 10 ? "Revisa tu WhatsApp: deben ser 10 dígitos. Si tu número es de otro país, escríbenos por WhatsApp." :
+    !telefonoBien ? (lada === "52" || lada === "1" ? "Revisa tu WhatsApp: deben ser 10 dígitos. Si es de otro país, elige su lada." : "Revisa tu WhatsApp: el número no está completo.") :
     !/^\d{4}-\d{2}-\d{2}$/.test(fecha) || fecha < hoy || fecha > masDias(hoy, 180) ? "Revisa el día del pedido." :
     !/^([01]\d|2[0-3]):[0-5]\d$/.test(hora) ? "Revisa la hora del pedido." :
     hora < "09:00" || hora > "20:00" ? "Trabajamos de 9:00 a. m. a 8:00 p. m.: elige una hora en ese horario." :
@@ -219,7 +225,8 @@ Deno.serve(async (req) => {
       if (!x) return responder({ error: "Un platillo de tu pedido ya no está disponible. Revisa tu pedido y envíalo otra vez.", cambio: true }, 409);
       if (cantidad > 100) return responder({ error: `Para más de 100 de ${texto(x.nombre, 80)}, mándanos tu pedido por WhatsApp y con gusto lo vemos.`, whatsapp: true }, 400);
       if (cantidad <= 0 || cantidad % 1 !== 0) return responder({ error: `Revisa la cantidad de ${texto(x.nombre, 80)}.` }, 400);
-      if (fecha === hoy && pideAnticipo(x)) return responder({ error: `${texto(x.nombre, 80)} se pide con un día de anticipación: elige otro día o quítalo del pedido.` }, 400);
+      const faltan24 = fecha === hoy || (fecha === masDias(hoy, 1) && aMinutos(hora) < aMinutos(horaMerida()) - TOLERANCIA);
+      if (faltan24 && pideAnticipo(x)) return responder({ error: `${texto(x.nombre, 80)} se pide con 24 horas de anticipación: elige otra hora u otro día, o quítalo del pedido.` }, 400);
       const precio = numero(x.precio);
       items.push({
         id: uid(), tipo: "extra", extraId: String(x.id), nombre: texto(x.nombre, 80),

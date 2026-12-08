@@ -267,7 +267,9 @@ const leerContactosVCF = (texto) => {
       actual.nombre = [nom, ape].filter(Boolean).join(" ").trim();
     } else if (/^TEL(;|$)/.test(campo)) {
       const soloDigitos = valor.replace(/\D/g, "");
-      if (soloDigitos.length >= 10) actual.telefonos.push(soloDigitos.slice(-10));
+      const deFuera = valor.trim().startsWith("+") && !soloDigitos.startsWith("52");
+      if (deFuera && soloDigitos.length >= 8) actual.telefonos.push("+" + soloDigitos);
+      else if (soloDigitos.length >= 10) actual.telefonos.push(soloDigitos.slice(-10));
     }
   });
   // Un contacto sin teléfono no sirve para mandarle su pedido por WhatsApp.
@@ -368,7 +370,8 @@ const problemaDelTelefono = (tel, clientes, idQueSeEdita) => {
   if (!crudo) return null; // el teléfono es opcional
   const d = crudo.replace(/\D/g, "");
   if (!d) return "no tiene ningún número. Sin un número correcto no le va a llegar ningún mensaje de WhatsApp.";
-  if (d.length < 10) {
+  const deFuera = crudo.startsWith("+") && !d.startsWith("52");
+  if (d.length < 10 && !(deFuera && d.length >= 8)) {
     const faltan = 10 - d.length;
     return `tiene ${d.length} ${d.length === 1 ? "dígito" : "dígitos"} y le ${faltan === 1 ? "falta 1" : `faltan ${faltan}`}. Un número de México lleva 10 (lada incluida). Sin un número correcto no le va a llegar ningún mensaje de WhatsApp.`;
   }
@@ -376,13 +379,11 @@ const problemaDelTelefono = (tel, clientes, idQueSeEdita) => {
   if (d.startsWith("52") && d.length === 11) {
     return "empieza con 52 (México) pero solo trae 9 dígitos después. Deberían ser 10. Sin un número correcto no le va a llegar ningún mensaje de WhatsApp.";
   }
-  if (d.length > 13) return `tiene ${d.length} dígitos, son demasiados. Revisa que no se haya pegado dos veces.`;
+  if (d.length > (deFuera ? 15 : 13)) return `tiene ${d.length} dígitos, son demasiados. Revisa que no se haya pegado dos veces.`;
 
   // ¿Ya lo tiene otro cliente? Justo lo que causó los duplicados que juntamos.
-  const diez = d.slice(-10);
-  const yaEs = (clientes || []).find(
-    (c) => c.id !== idQueSeEdita && (c.telefono || "").replace(/\D/g, "").slice(-10) === diez
-  );
+  const suyo = telWhatsApp(crudo);
+  const yaEs = (clientes || []).find((c) => c.id !== idQueSeEdita && telWhatsApp(c.telefono) === suyo);
   if (yaEs) return `ese mismo número ya lo tiene ${yaEs.nombre}. Puede que sea el mismo cliente y lo estés duplicando.`;
 
   return null;
@@ -784,10 +785,13 @@ const fmtFolio = (n, prefijo = "") => (n ? `${prefijo}${n}` : "");
 
 // Muestra el teléfono legible: del formato de WhatsApp (5219991234567) saca
 // los últimos 10 dígitos y los separa como se leen aquí.
+// Los de otro país se enseñan con su lada: sin ella parecían de México.
 const fmtTel = (tel) => {
-  const d = (tel || "").replace(/\D/g, "").slice(-10);
-  if (d.length !== 10) return tel || "";
-  return `${d.slice(0, 3)} ${d.slice(3, 6)} ${d.slice(6)}`;
+  const w = telWhatsApp(tel);
+  const tres = (d) => `${d.slice(0, 3)} ${d.slice(3, 6)} ${d.slice(6)}`;
+  if (/^52\d{10}$/.test(w)) return tres(w.slice(2));
+  if (/^1\d{10}$/.test(w)) return "+1 " + tres(w.slice(1));
+  return tel || "";
 };
 
 // Hora del mensaje: solo la hora si es de hoy, y el día si es más viejo.
@@ -802,11 +806,16 @@ const fmtHoraCorta = (iso) => {
     : { day: "numeric", month: "short" });
 };
 
-// Normaliza un teléfono para WhatsApp: solo dígitos; si son 10 (México), antepone 52.
+// Normaliza un teléfono para WhatsApp: solo dígitos; si son 10 (México), antepone
+// 52. Con "+" ya trae la lada de su país y se respeta (+45 12345678 también
+// suma 10). Sirve también para saber si dos teléfonos son el mismo: con los
+// últimos 10 dígitos, uno de otro país se confundía con uno de México.
 const telWhatsApp = (tel) => {
-  const d = (tel || "").replace(/\D/g, "");
+  const crudo = String(tel || "").trim();
+  const d = crudo.replace(/\D/g, "");
   if (!d) return "";
-  return d.length === 10 ? "52" + d : d;
+  if (/^521\d{10}$/.test(d)) return "52" + d.slice(3);
+  return d.length === 10 && !crudo.startsWith("+") ? "52" + d : d;
 };
 
 // `extra` son marcadores que solo tienen sentido en algunos mensajes (por
@@ -3280,11 +3289,11 @@ function FichaPedidoWeb({ fila, ocupado, onCerrar, onAceptar, onRechazar }) {
               <div className="flex flex-col gap-2 rounded-xl border border-border p-3">
                 <div className="flex items-baseline justify-between gap-3">
                   <span className="text-xs text-muted-foreground">Contacto del cliente</span>
-                  <a className="whitespace-nowrap text-base font-semibold tabular-nums" href={`tel:${String(p.clienteTelefono || "").replace(/\D/g, "")}`}>{fmtTel(p.clienteTelefono)}</a>
+                  <a className="whitespace-nowrap text-base font-semibold tabular-nums" href={`tel:+${telWhatsApp(p.clienteTelefono)}`}>{fmtTel(p.clienteTelefono)}</a>
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   <Button variant="outline" size="sm" asChild>
-                    <a href={`tel:${String(p.clienteTelefono || "").replace(/\D/g, "")}`}><Phone /> Llamar</a>
+                    <a href={`tel:+${telWhatsApp(p.clienteTelefono)}`}><Phone /> Llamar</a>
                   </Button>
                   <Button variant="outline" size="sm" onClick={() => abrirWhatsApp(p.clienteTelefono, `¡Hola ${String(p.clienteNombre || "").split(" ")[0]}! Te escribimos de Pepe Andaluz por tu pedido de la página.`)}>
                     <MessageCircle /> WhatsApp
@@ -5605,8 +5614,8 @@ function ClientesView({ clientes, pedidos, config, onAddCliente, onImportarClien
       {/* Revisar antes de meter nada: una agenda de celular trae de todo
           (el dentista, el plomero) y no todos son clientes del negocio. */}
       {importando && (() => {
-        const yaEstan = new Set(clientes.map((c) => telWhatsApp(c.telefono).slice(-10)).filter(Boolean));
-        const nuevos = importando.lista.filter((c) => !yaEstan.has(c.telefono.slice(-10)));
+        const yaEstan = new Set(clientes.map((c) => telWhatsApp(c.telefono)).filter(Boolean));
+        const nuevos = importando.lista.filter((c) => !yaEstan.has(telWhatsApp(c.telefono)));
         const repetidos = importando.lista.length - nuevos.length;
         const cuantosElegidos = nuevos.filter((c) => importando.elegidos[c.telefono]).length;
         return (
@@ -15160,7 +15169,7 @@ export default function App() {
             if (!pedido) continue;
             const tel = telWhatsApp(pedido.clienteTelefono);
             let cliente = tel
-              ? [...nuevos, ...clientesNube].find((c) => telWhatsApp(c.telefono).slice(-10) === tel.slice(-10))
+              ? [...nuevos, ...clientesNube].find((c) => telWhatsApp(c.telefono) === tel)
               : null;
             if (!cliente && fila.cliente) {
               cliente = fila.cliente;
