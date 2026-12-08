@@ -2347,12 +2347,12 @@ function TextoField({ value, onChange, className, placeholder, list }) {
 function Stepper({ value, onChange, min = 1, step = 1 }) {
   return (
     <div className="flex items-center gap-2">
-      <button type="button" className="af-stepper-btn" onClick={() => onChange(Math.max(min, +(value - step).toFixed(2)))}>
-        <CircleMinus size={14} />
+      <button type="button" aria-label="Quitar uno" className="af-stepper-btn" onClick={() => onChange(Math.max(min, +(value - step).toFixed(2)))}>
+        <CircleMinus size={18} />
       </button>
       <NumberField value={value} min={min} className="af-stepper-input" onChange={onChange} />
-      <button type="button" className="af-stepper-btn" onClick={() => onChange(+(value + step).toFixed(2))}>
-        <CirclePlus size={14} />
+      <button type="button" aria-label="Agregar uno" className="af-stepper-btn" onClick={() => onChange(+(value + step).toFixed(2))}>
+        <CirclePlus size={18} />
       </button>
     </div>
   );
@@ -13788,7 +13788,12 @@ function NuevoPedidoView({ config, clientes, pedidos = [], form, setForm, onAddC
                     </div>
                   </div>
 
-                  <div className="mt-3 flex items-center justify-between gap-3" onClick={(e) => e.stopPropagation()}>
+                  {/* Esta franja llega hasta las orillas del renglón: un toque
+                      que no le atine al − o al + no debe abrir las opciones. */}
+                  <div
+                    className={"-mx-4 flex cursor-default items-center justify-between gap-3 px-4 pt-3" + ((it.extras || []).length > 0 || (it.nota || "").trim() ? "" : " -mb-4 pb-4")}
+                    onClick={(e) => e.stopPropagation()}
+                  >
                     <div className="flex items-center gap-2">
                       <Stepper
                         value={esPaella ? it.kg : it.cantidad}
@@ -17649,7 +17654,12 @@ input[type="date"]::-webkit-date-and-time-value { text-align: left; min-height: 
 .af-item-row { display: flex; align-items: center; gap: 8px; padding: 12px 0; border-bottom: 1px solid var(--line); }
 .af-item-nombre { font-weight: 600; font-size: var(--text-sm); }
 
-.af-stepper-btn { width: 26px; height: 26px; border-radius: 50%; border: 1px solid var(--line); background: var(--surface); display: flex; align-items: center; justify-content: center; color: var(--ink); flex-shrink: 0; }
+/* 36 px a la vista y 48 px para el dedo (el ::after invisible). Medían 26: si
+   el dedo caía tantito a un lado no pasaba nada, o se abrían las opciones de
+   la paella, y parecía que el botón se trababa (Pepe, iPhone Duo, 7 dic 2026). */
+.af-stepper-btn::after { content: ""; position: absolute; inset: -7px; }
+.af-stepper-btn:active { background: var(--wine-soft); }
+.af-stepper-btn { position: relative; -webkit-user-select: none; user-select: none; width: 36px; height: 36px; border-radius: 50%; border: 1px solid var(--line); background: var(--surface); display: flex; align-items: center; justify-content: center; color: var(--ink); flex-shrink: 0; }
 .af-stepper-input { width: 42px; text-align: center; border: none; background: none; font-weight: 700; font-family: var(--fuente-titulos); }
 
 .af-total-row { display: flex; justify-content: space-between; align-items: center; padding-top: 12px; }
