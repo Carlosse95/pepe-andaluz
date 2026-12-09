@@ -1138,15 +1138,36 @@ const cerrarAlRegresar = (ventana) => {
   // En todos los aparatos, también en la compu (Carlos, 1 dic 2026: "muy
   // práctico"). En la compu la pestaña de wa.me se cierra al regresar a la app.
   let seFue = false;
-  const revisar = () => {
-    if (document.visibilityState === "hidden") { seFue = true; return; }
-    if (!seFue) return;
+  const cerrar = () => {
     try { if (!ventana.closed) ventana.close(); } catch { /* el navegador no dejó */ }
     quitar();
   };
+  const revisar = () => {
+    if (document.visibilityState === "hidden") { seFue = true; return; }
+    if (!seFue) return;
+    cerrar();
+  };
+  // Segunda señal (9 dic 2026). En el iPhone Duo abierto, al regresar de
+  // WhatsApp la ventana en blanco queda ENCIMA de la app, así que la app
+  // nunca "vuelve a verse" y lo de arriba no se dispara; además la X de esa
+  // ventana no respondía y había que cerrar la app a la fuerza. Mientras el
+  // teléfono está en WhatsApp, el iPhone congela los relojes de la app: si
+  // este reloj de cada medio segundo se brinca más de 2.5 s, es que se fue a
+  // WhatsApp y ya regresó, y se cierra la ventana. Antes de 1.5 s no se
+  // cierra nunca, para dejar que WhatsApp alcance a abrir.
+  const abierta = Date.now();
+  let ultimo = abierta;
+  const reloj = setInterval(() => {
+    const ahora = Date.now();
+    const brinco = ahora - ultimo;
+    ultimo = ahora;
+    try { if (ventana.closed) { quitar(); return; } } catch { /* sin acceso */ }
+    if (brinco > 2500 && ahora - abierta > 1500) cerrar();
+  }, 500);
   const quitar = () => {
     document.removeEventListener("visibilitychange", revisar);
     clearTimeout(tope);
+    clearInterval(reloj);
   };
   document.addEventListener("visibilitychange", revisar);
   // Si en 10 minutos no se volvió, ya no se vigila.
@@ -15453,7 +15474,18 @@ export default function App() {
     };
     const intervaloVigilante = setInterval(vigilar, 5000);
     const alTocar = () => vigilar();
-    document.addEventListener("pointerdown", alTocar, { capture: true, passive: true });
+    // Al tocar, la revisión espera a que el toque termine (9 dic 2026). Si
+    // se pedía en el mismo instante, la respuesta de la nube podía llegar a
+    // media pulsación y redibujar la pantalla; el iPhone, al ver que algo
+    // cambió bajo el dedo, se tragaba el toque. José tenía que picarle varias
+    // veces a las cosas en el iPhone Duo abierto. El iPhone solo vigila lo que
+    // pasa en el primer cuarto de segundo, así que con 0.6 s ya no estorba.
+    let esperaToque = null;
+    const alTocarDespues = () => {
+      if (esperaToque) return;
+      esperaToque = setTimeout(() => { esperaToque = null; vigilar(); }, 600);
+    };
+    document.addEventListener("pointerdown", alTocarDespues, { capture: true, passive: true });
     window.addEventListener("focus", alTocar);
     window.addEventListener("pageshow", alTocar);
     window.addEventListener("online", alTocar);
@@ -15475,7 +15507,8 @@ export default function App() {
       clearInterval(intervalo);
       clearInterval(intervaloWhatsApp);
       clearInterval(intervaloVigilante);
-      document.removeEventListener("pointerdown", alTocar, { capture: true });
+      document.removeEventListener("pointerdown", alTocarDespues, { capture: true });
+      clearTimeout(esperaToque);
       window.removeEventListener("focus", alTocar);
       window.removeEventListener("pageshow", alTocar);
       window.removeEventListener("online", alTocar);
@@ -17810,6 +17843,11 @@ const AZAFRAN_CSS = `
 .af-app button, .af-app a, .af-app label, .af-app select, .af-app input[type="checkbox"] {
   touch-action: manipulation;
 }
+/* Y en toda la página (9 dic 2026): los renglones del catálogo de "Agregar
+   ítem" y las opciones de los menús no son botones, y en el iPhone Duo
+   abierto José tenía que picarles varias veces. Se sigue pudiendo deslizar y
+   pellizcar para acercar; solo se quita el "doble toque para acercar". */
+html { touch-action: manipulation; }
 
 .af-app {
   --bg: hsl(var(--background));
@@ -19477,7 +19515,10 @@ body:has(input:focus, textarea:focus) .af-fab { opacity: 0; pointer-events: none
    ================================================================== */
 /* Ventanas (Dialog / AlertDialog / hoja de Agregar ítem): esquinas de 32px,
    orilla finita en vez de borde, fondo oscuro con un poco de desenfoque. */
-.af-modal-overlay { background: rgb(0 0 0 / 0.8); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); }
+/* Sin desenfoque (9 dic 2026): detrás de un negro al 80% no se notaba, y en
+   la pantalla grande del iPhone Duo abierto obligaba al teléfono a redibujar
+   todo lo de atrás; deslizar el catálogo se trababa. */
+.af-modal-overlay { background: rgb(0 0 0 / 0.8); }
 .af-alerta-modal, .af-editar-modal, .af-avatar-modal, .af-ticket-modal {
   background: hsl(var(--popover)); color: hsl(var(--popover-foreground));
   border: none; border-radius: var(--radius-xl);
