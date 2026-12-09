@@ -216,7 +216,8 @@ página (`origen: "web"` o nota que empieza con 🌐) sin `avisosEnviados`"
 función solo aceptan 09:00–20:00. Desde el 7 dic 2026, para hoy mismo solo
 paellas, croquetas, alioli, bacalao, fabada y menudo (por nombre, en `pideAnticipo`; los
 tres últimos solo si ya están hechos, lo confirma el negocio), y con 45 minutos mínimo;
-todo lo demás se pide con 24 horas completas. La regla vive en DOS lados
+todo lo demás se pide con 24 horas completas. El 24 y el 31 de diciembre se entrega solo hasta las 14:00
+(`cierraDe` en la página y el mismo tope en la función; 9 dic 2026). La regla vive en DOS lados
 (`menu-web/app.js` `revisarDia` y `pedido-web`): cambiar los dos. No aplica a
 los pedidos que captura la familia en la app.
 
