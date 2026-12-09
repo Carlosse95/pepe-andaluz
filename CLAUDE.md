@@ -214,8 +214,9 @@ Al aceptar, el pedido entra a la lista y se abre para editar; al guardarlo ya
 página (`origen: "web"` o nota que empieza con 🌐) sin `avisosEnviados`"
 (19 nov 2026: a un cliente real no se le ofreció). Horario: la página y la
 función solo aceptan 09:00–20:00. Desde el 7 dic 2026, para hoy mismo solo
-paellas, croquetas y alioli (por nombre, en `pideAnticipo`), y con 45 minutos mínimo;
-todo lo demás se pide con un día de anticipación. La regla vive en DOS lados
+paellas, croquetas, alioli, bacalao, fabada y menudo (por nombre, en `pideAnticipo`; los
+tres últimos solo si ya están hechos, lo confirma el negocio), y con 45 minutos mínimo;
+todo lo demás se pide con 24 horas completas. La regla vive en DOS lados
 (`menu-web/app.js` `revisarDia` y `pedido-web`): cambiar los dos. No aplica a
 los pedidos que captura la familia en la app.
 
