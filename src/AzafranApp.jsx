@@ -1107,7 +1107,15 @@ const escribirEnPestana = (ventana, titulo, nota) => {
   } catch { /* si el navegador no deja escribir, se queda como estaba */ }
 };
 
+// Cuándo se mandó algo afuera por última vez (WhatsApp, compartir un PDF).
+// La app no se actualiza sola en ese rato: el 9 dic 2026 se recargó justo al
+// tocar "Enviar por WhatsApp" (al cerrarse la ventana ya no había pregunta
+// abierta) y a José se le quedó la pantalla en blanco sin mandar el mensaje.
+let salioAfueraEn = 0;
+const marcarSalida = () => { salioAfueraEn = Date.now(); };
+
 const abrirWhatsApp = (telefono, texto) => {
+  marcarSalida();
   const tel = telWhatsApp(telefono);
   const query = texto ? `?text=${encodeURIComponent(texto)}` : "";
   const url = tel ? `https://wa.me/${tel}${query}` : `https://wa.me/${query}`;
@@ -3508,6 +3516,12 @@ function AvisoPendienteModal({ aviso, onEnviar, onEnviarConRecibo, subiendo, onC
   // Un "cambio" nunca es repetido: solo se ofrece cuando el pedido de verdad
   // cambió desde el guardado anterior, así que siempre es noticia nueva.
   const yaSeMando = dineroNuevo || tipo === "cambio" ? null : (pedido.avisosEnviados || {})[tipo];
+  // Lo que se apunta es que se ABRIÓ WhatsApp, no que el mensaje salió. Si fue
+  // hace poco, lo más probable es que no se alcanzó a mandar (a José se le
+  // quedó en blanco y luego la app le decía "ya se le mandó", 9 dic 2026):
+  // entonces se dice así y mandarlo otra vez es el botón principal.
+  const reciente = yaSeMando && Date.now() - yaSeMando < 15 * 60 * 1000;
+  const principalEnviar = !quedoSaldado && (!yaSeMando || reciente);
   return (
     <Dialog open onOpenChange={(abierto) => { if (!abierto) (subiendo ? undefined : onCerrar)?.(); }}>
       <DialogContent className="af-alerta-modal" overlayClassName="af-modal-overlay-center">
@@ -3523,7 +3537,9 @@ function AvisoPendienteModal({ aviso, onEnviar, onEnviarConRecibo, subiendo, onC
         {yaSeMando && (
           <div className="af-ya-enviado">
             <TriangleAlert size={14} />
-            <span>Este mismo mensaje ya se le mandó {haceCuanto(yaSeMando)}.</span>
+            <span>{reciente
+              ? <>Se abrió WhatsApp para este mensaje {haceCuanto(yaSeMando)}. Si no se alcanzó a mandar, mándalo otra vez.</>
+              : <>Este mismo mensaje ya se le mandó {haceCuanto(yaSeMando)}.</>}</span>
           </div>
         )}
         {quedoSaldado && (
@@ -3534,8 +3550,8 @@ function AvisoPendienteModal({ aviso, onEnviar, onEnviarConRecibo, subiendo, onC
           </Button>
         )}
         <Button
-          variant={quedoSaldado || yaSeMando ? "secondary" : "default"}
-          className={quedoSaldado || yaSeMando ? "w-full mt-2" : "w-full"}
+          variant={principalEnviar ? "default" : "secondary"}
+          className={principalEnviar ? "w-full" : "w-full mt-2"}
           disabled={subiendo}
           onClick={onEnviar}
         >
@@ -3543,12 +3559,12 @@ function AvisoPendienteModal({ aviso, onEnviar, onEnviarConRecibo, subiendo, onC
           {yaSeMando ? "Mandarlo otra vez" : quedoSaldado ? "Solo el mensaje" : "Enviar por WhatsApp"}
         </Button>
         <Button
-          variant={yaSeMando ? "default" : "secondary"}
+          variant={yaSeMando && !reciente ? "default" : "secondary"}
           className="w-full mt-2"
           disabled={subiendo}
           onClick={onCerrar}
         >
-          {yaSeMando ? "No, ya se enteró" : "Ahora no"}
+          {yaSeMando ? (reciente ? "Sí se mandó" : "No, ya se enteró") : "Ahora no"}
         </Button>
         {quedoSaldado && (
           <p className="af-ink-soft text-xs mt-3">
@@ -13209,6 +13225,7 @@ const entregarPDF = async (doc, nombre) => {
   try {
     const archivo = new File([blob], nombre, { type: "application/pdf" });
     if (navigator.canShare && navigator.canShare({ files: [archivo] })) {
+      marcarSalida();
       await navigator.share({ files: [archivo], title: nombre });
       return "compartido";
     }
@@ -14774,8 +14791,16 @@ export default function App() {
     window.location.replace(window.location.pathname + "?v=" + Date.now());
   };
   const hayPregunta = !!(cobroModal || avisoModal || saldarId);
+  // Si se acaba de mandar algo a WhatsApp, o la app no está a la vista, se
+  // espera: recargar en ese momento deja en blanco la ventana de WhatsApp.
+  // Se vuelve a revisar cada 5 s hasta que ya se pueda.
+  const [esperaVersion, setEsperaVersion] = useState(0);
   useEffect(() => {
     if (!hayNuevaVersion || view === "nuevo" || hayPregunta) return;
+    if (document.visibilityState !== "visible" || Date.now() - salioAfueraEn < 90000) {
+      const id = setTimeout(() => setEsperaVersion((n) => n + 1), 5000);
+      return () => clearTimeout(id);
+    }
     // Cinturón de seguridad: si la detección fallara, que no se quede en un
     // ciclo de recargas.
     const ultima = Number(sessionStorage.getItem("pepe_ultima_recarga") || 0);
@@ -14783,7 +14808,7 @@ export default function App() {
     sessionStorage.setItem("pepe_ultima_recarga", String(Date.now()));
     cambiarDeVersion();
     // eslint-disable-next-line
-  }, [hayNuevaVersion, view, hayPregunta]);
+  }, [hayNuevaVersion, view, hayPregunta, esperaVersion]);
   const [verAvisos, setVerAvisos] = useState(false);
   // Campana = novedades: lo que registraron los DEMÁS (del Historial).
   const [novedades, setNovedades] = useState([]);
@@ -16295,6 +16320,7 @@ export default function App() {
       const nombre = nombreArchivoPDF(pedido, "recibo");
       const archivo = new File([doc.output("blob")], nombre, { type: "application/pdf" });
       if (navigator.canShare && navigator.canShare({ files: [archivo] })) {
+        marcarSalida();
         await navigator.share({ files: [archivo], text: texto });
         apuntarAvisoEnviado(pedido.id, "pago");
         setAvisoModal(null);
@@ -16308,6 +16334,7 @@ export default function App() {
 
     // Y si el aparato no sabe compartir archivos (una computadora), entonces
     // sí: se sube el recibo y va la liga, como antes.
+    marcarSalida();
     const ventana = window.open("", "_blank");
     if (ventana) {
       try { ventana.opener = null; } catch { /* algunos navegadores no dejan */ }
