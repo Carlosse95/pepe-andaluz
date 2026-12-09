@@ -18621,7 +18621,7 @@ input[type="date"]::-webkit-date-and-time-value { text-align: left; min-height: 
 .af-combo-wrap { position: relative; z-index: 45; }
 
 @media (min-width: 760px) {
-  .af-modal-overlay { align-items: center; padding: 24px; }
+  .af-modal-overlay { align-items: center; padding: 24px 24px calc(24px + var(--hueco-abajo, calc(100lvh - 100dvh))); }
   /* En computadora hay espacio de sobra: la ventana era de 720px y dejaba las
      dos columnas apretadas —los filtros de categoría se cortaban y en el
      resumen el nombre del platillo chocaba con su precio—. */
@@ -18636,6 +18636,25 @@ input[type="date"]::-webkit-date-and-time-value { text-align: left; min-height: 
   .af-pane-hide-mobile { display: flex; flex-direction: column; }
   .af-picker-back-btn { display: none; }
   .af-carrito-bar { display: none; }
+}
+
+/* Ancha pero bajita: el iPhone Duo abierto (951 de ancho, ~540 de alto ya
+   quitando las barras de Safari) entraba en el diseño de computadora y la
+   lista de platillos quedaba en un hueco de 2 renglones (~150 px). Al
+   deslizar se pasaba de largo y, con la lista todavía corriendo, el primer
+   toque solo la frenaba: había que picar varias veces (9 dic 2026). Aquí la
+   ventana usa todo el alto, el título y los botones se adelgazan, y el
+   buscador, los filtros y la lista se deslizan juntos en un solo panel. */
+@media (min-width: 760px) and (max-height: 720px) {
+  /* El fondo mide lo que mediría la pantalla con las barras de Safari
+     escondidas: sin restar ese hueco, la ventana se centraba más abajo y se
+     cortaba por debajo. */
+  .af-modal-overlay { padding: 8px 8px calc(8px + var(--hueco-abajo, calc(100lvh - 100dvh))); }
+  .af-modal { height: calc(var(--alto-visible, 100dvh) - 16px); max-height: calc(var(--alto-visible, 100dvh) - 16px); }
+  .af-modal-header { padding: 8px 16px; }
+  .af-modal-footer { padding: 8px 16px calc(8px + env(safe-area-inset-bottom)); }
+  .af-modal-list-pane { overflow-y: auto; overscroll-behavior: contain; padding: 12px 16px; }
+  .af-modal-list-pane .af-picker-scroll { flex: none; overflow: visible; }
 }
 
 .af-paellera-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
@@ -19519,6 +19538,15 @@ body:has(input:focus, textarea:focus) .af-fab { opacity: 0; pointer-events: none
    la pantalla grande del iPhone Duo abierto obligaba al teléfono a redibujar
    todo lo de atrás; deslizar el catálogo se trababa. */
 .af-modal-overlay { background: rgb(0 0 0 / 0.8); }
+/* La hoja de Agregar ítem, sin sombra: encima de ese negro al 80% no se veía,
+   y en el iPhone Duo abierto cada toque dentro de la ventana hacía que Safari
+   la volviera a calcular sobre toda la pantalla. Medido en el simulador: con
+   sombra y transiciones, entre el toque y verse el cambio pasaban 300-480 ms
+   (José creía que no le había dado y picaba otra vez); sin ellas, ~20 ms. */
+.af-modal { box-shadow: none; }
+@media (hover: none) {
+  .af-modal-overlay *, .af-modal-overlay *::before, .af-modal-overlay *::after { transition: none !important; }
+}
 .af-alerta-modal, .af-editar-modal, .af-avatar-modal, .af-ticket-modal {
   background: hsl(var(--popover)); color: hsl(var(--popover-foreground));
   border: none; border-radius: var(--radius-xl);
