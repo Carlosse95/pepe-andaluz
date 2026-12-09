@@ -251,5 +251,7 @@ npm run build             # antes de publicar, para revisar errores
 ```
 
 Verificar que el deploy de GitHub Pages ya se actualizó (no hay `gh` CLI en
-todos los entornos): comparar el hash del build local contra
-`curl -s https://carlosse95.github.io/pepe-andaluz/ | /usr/bin/grep -o 'assets/index-[^"]*\.js'`.
+todos los entornos): el hash que arma GitHub NO es el del build local (9 dic
+2026), así que no esperar a que coincidan. Sacar el archivo publicado con
+`curl -s https://carlosse95.github.io/pepe-andaluz/ | /usr/bin/grep -o 'assets/index-[^"]*\.js'`
+y buscar dentro un texto del cambio.
