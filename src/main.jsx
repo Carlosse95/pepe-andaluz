@@ -8,6 +8,7 @@ import { seguirVistaVisible } from './vistaVisible.js'
 import { cuidarTecladoFisico } from './tecladoFisico.js'
 import { aplicarTema, temaGuardado } from './tema.js'
 import { vigilarErrores } from './bitacora.js'
+import { cuidarToquesFirmes } from './toquesFirmes.js'
 
 // Antes de dibujar nada, para que no se vea un destello claro al abrir.
 aplicarTema(temaGuardado())
@@ -15,6 +16,7 @@ aplicarTema(temaGuardado())
 vigilarErrores()
 seguirVistaVisible()
 cuidarTecladoFisico()
+cuidarToquesFirmes()
 
 ReactDOM.createRoot(document.getElementById('root')).render(
   <RedDeSeguridad>

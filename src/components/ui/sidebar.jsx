@@ -4,7 +4,7 @@ import { Slot } from "@radix-ui/react-slot"
 import { cva } from "class-variance-authority";
 import { PanelLeft } from "lucide-react"
 
-import { useIsMobile } from "@/hooks/use-mobile"
+import { useIsMobile, esCelularAhora } from "@/hooks/use-mobile"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -54,7 +54,7 @@ const SidebarProvider = React.forwardRef((
   },
   ref
 ) => {
-  const isMobile = useIsMobile()
+  const [isMobile, setIsMobile] = useIsMobile()
   const [openMobile, setOpenMobile] = React.useState(false)
   // Al desdoblar el teléfono el cajón se cierra; si no, al volver a doblarlo
   // reaparecía abierto.
@@ -80,11 +80,16 @@ const SidebarProvider = React.forwardRef((
   )
 
   // Helper to toggle the sidebar.
+  // Se pregunta a la pantalla en el instante del toque, no a lo último que
+  // se apuntó: con el iPhone Duo recién doblado lo apuntado podía decir
+  // "pantalla grande" y el botón abría un menú que no se ve (10 dic 2026).
   const toggleSidebar = React.useCallback(() => {
-    return isMobile
+    const celular = esCelularAhora()
+    if (celular !== isMobile) setIsMobile(celular)
+    return celular
       ? setOpenMobile((open) => !open)
       : setOpen((open) => !open)
-  }, [isMobile, setOpen, setOpenMobile])
+  }, [isMobile, setIsMobile, setOpen, setOpenMobile])
 
   // Adds a keyboard shortcut to toggle the sidebar.
   React.useEffect(() => {
