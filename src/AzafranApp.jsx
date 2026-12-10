@@ -55,7 +55,7 @@ import {
   listarConversaciones, listarMensajes, enviarMensajeWhatsApp,
   marcarConversacionLeida, suscribirBandejaWhatsApp,
   subirTicket, verTicket, leerTicket, subirRecibo,
-  registrarMovimientos, listarMovimientos, pedirAvisos, probarAvisos, reportarError,
+  registrarMovimientos, listarMovimientos, pedirAvisos, probarAvisos,
 } from "./nube.js";
 import { estadoAvisos, activarAvisos, apagarAvisos, refrescarSuscripcion, vigilarEnApp } from "./avisos.js";
 
@@ -1114,47 +1114,6 @@ const escribirEnPestana = (ventana, titulo, nota) => {
 let salioAfueraEn = 0;
 const marcarSalida = () => { salioAfueraEn = Date.now(); };
 
-// DIAGNÓSTICO TEMPORAL (10 dic 2026): pantalla blanca al volver de WhatsApp
-// en el Duo abierto con la app instalada. Anota en errores_app qué pasa con
-// la ventana (sin teléfonos ni textos). Quitar cuando quede arreglado.
-const diagWa = { id: "", t0: 0 };
-const anotarWa = (evento) => {
-  if (!diagWa.id) return;
-  const seg = ((Date.now() - diagWa.t0) / 1000).toFixed(1);
-  reportarError({
-    mensaje: `DIAG-WA ${diagWa.id} +${seg}s ${evento}`.slice(0, 500),
-    donde: `standalone=${!!navigator.standalone} vis=${document.visibilityState} foco=${document.hasFocus()}`,
-    pantalla: "",
-    agente: (navigator.userAgent + ` · ${innerWidth}x${innerHeight}`).slice(0, 300),
-    version: (document.querySelector('script[src*="index-"]')?.src.match(/index-[^/]+\.js/) || [])[0] || "",
-  });
-};
-const empezarDiagWa = (ventana, modo = "ventana") => {
-  diagWa.id = Math.random().toString(36).slice(2, 6);
-  diagWa.t0 = Date.now();
-  anotarWa(`abrir modo=${modo} ventana=${ventana ? "sí" : "NULL"}`);
-  const evs = ["pagehide", "pageshow", "focus", "blur"];
-  const oir = (e) => anotarWa(`evento ${e.type}`);
-  const oirVis = () => anotarWa(`visibilidad ${document.visibilityState} cerrada=${ventana ? ventana.closed : "-"}`);
-  evs.forEach((ev) => window.addEventListener(ev, oir));
-  document.addEventListener("visibilitychange", oirVis);
-  setTimeout(() => {
-    evs.forEach((ev) => window.removeEventListener(ev, oir));
-    document.removeEventListener("visibilitychange", oirVis);
-    anotarWa(`fin cerrada=${ventana ? ventana.closed : "-"}`);
-  }, 3 * 60 * 1000);
-};
-
-try {
-  const previo = sessionStorage.getItem("diag-wa");
-  if (previo) {
-    sessionStorage.removeItem("diag-wa");
-    const [id, t] = previo.split("|");
-    diagWa.id = id; diagWa.t0 = Number(t) || Date.now();
-    setTimeout(() => anotarWa("la app se volvió a cargar después de ir a WhatsApp"), 3000);
-  }
-} catch { /* sin acceso */ }
-
 const abrirWhatsApp = (telefono, texto) => {
   marcarSalida();
   const tel = telWhatsApp(telefono);
@@ -1163,21 +1122,19 @@ const abrirWhatsApp = (telefono, texto) => {
   // App instalada en el iPhone (10 dic 2026): window.open abre una ventana
   // de Safari ENCIMA de la app; al volver de WhatsApp esa ventana queda en
   // blanco, la app sigue dormida debajo (no puede cerrarla) y la X no
-  // responde en el Duo abierto. Medido con el registro: la app nunca volvió
-  // a verse. Aquí se va directo a wa.me desde la propia app, sin ventana
-  // aparte, para que el iPhone pase a WhatsApp sin dejar nada encima.
+  // responde en el Duo abierto. Medido con un registro en el Duo de Carlos:
+  // la app nunca volvía a verse. Aquí se va directo a wa.me desde la propia
+  // app, sin ventana aparte: sigue dejando elegir WhatsApp o Business y al
+  // regresar no queda nada encima (probado ese mismo día).
   // Solo en el Duo abierto (iPhone con pantalla ancha); en los demás
   // teléfonos la ventana se cierra sola bien y no se toca.
   if (navigator.standalone && /iPhone/.test(navigator.userAgent) && innerWidth >= 700) {
-    empezarDiagWa(null, "directo");
-    try { sessionStorage.setItem("diag-wa", `${diagWa.id}|${Date.now()}`); } catch { /* sin espacio */ }
     location.href = url;
     return;
   }
   // Sin "noopener" para quedarnos con la ventana y poder cerrarla. La conexión
   // con la app se corta a mano enseguida, que es lo que noopener hacía.
   const ventana = window.open(url, "_blank");
-  empezarDiagWa(ventana);
   if (ventana) {
     try { ventana.opener = null; } catch { /* algunos navegadores no dejan */ }
     cerrarAlRegresar(ventana);
@@ -1195,9 +1152,7 @@ const cerrarAlRegresar = (ventana) => {
   // práctico"). En la compu la pestaña de wa.me se cierra al regresar a la app.
   let seFue = false;
   const cerrar = () => {
-    anotarWa(`cerrar() antes cerrada=${ventana.closed}`);
-    try { if (!ventana.closed) ventana.close(); } catch (e) { anotarWa(`close error ${e.message}`); }
-    setTimeout(() => anotarWa(`tras close() cerrada=${ventana.closed}`), 500);
+    try { if (!ventana.closed) ventana.close(); } catch { /* el navegador no dejó */ }
     quitar();
   };
   const revisar = () => {
@@ -1219,8 +1174,7 @@ const cerrarAlRegresar = (ventana) => {
     const ahora = Date.now();
     const brinco = ahora - ultimo;
     ultimo = ahora;
-    if (brinco > 1200) anotarWa(`reloj brincó ${brinco}ms`);
-    try { if (ventana.closed) { anotarWa("reloj: ventana ya cerrada"); quitar(); return; } } catch { /* sin acceso */ }
+    try { if (ventana.closed) { quitar(); return; } } catch { /* sin acceso */ }
     if (brinco > 2500 && ahora - abierta > 1500) cerrar();
   }, 500);
   const quitar = () => {
