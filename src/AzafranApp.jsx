@@ -6951,16 +6951,25 @@ const inicioDe = (periodo, iso) => (periodo === "dia" ? iso : periodo === "seman
 const moverPeriodo = (periodo, inicio, n) =>
   periodo === "dia" ? moverFechaISO(inicio, n) : periodo === "semana" ? moverFechaISO(inicio, 7 * n) : moverMes(inicio, n);
 
+// Comparar (12 dic 2026, Carlos: "solo contamos dinero que ya ingresó"):
+// antes sumaba el TOTAL de todos los pedidos apuntados, pagados o no, y hasta
+// los de días que no habían llegado; por eso subía al apuntar un pedido.
+// Ahora, igual que Ventas y Finanzas:
+//  - "Cobrado" = lo pagado de esos pedidos, sin transferencias por confirmar;
+//  - pedidos y kilos = solo los ENTREGADOS (la comida que de verdad salió).
+// `vendido` se queda con ese nombre por dentro, pero ya es lo cobrado.
+const cobradoDePedido = (p) => Math.max((parseFloat(p?.pagado) || 0) - sumaPorConfirmar(p?.abonos), 0);
 const resumenDias = (porFecha, dias, hasta) => {
   const r = { vendido: 0, pedidos: 0, kg: 0, porDia: dias.map(() => 0), hayPedidos: false };
   dias.forEach((f, i) => {
     if (i > hasta) return;
     (porFecha.get(f) || []).forEach((p) => {
-      const t = parseFloat(p.total) || 0;
+      const t = cobradoDePedido(p);
       r.vendido += t;
       r.porDia[i] += t;
-      r.pedidos += 1;
       r.hayPedidos = true;
+      if ((p.estado || "pendiente") !== "entregado") return;
+      r.pedidos += 1;
       (p.items || []).forEach((it) => { if (it.tipo === "paella") r.kg += parseFloat(it.kg) || 0; });
     });
   });
@@ -7003,7 +7012,9 @@ function ComparativoView({ pedidos, historico }) {
   // Se compara el periodo COMPLETO, también en curso: los días fuertes son
   // el fin de semana y casi todo se apunta con anticipación, así que los días
   // que faltan cuentan con los pedidos ya apuntados.
-  const hasta = dias.length - 1;
+  // Un periodo en curso se cuenta hasta HOY (lo de días que no han llegado
+  // todavía no es dinero) y se compara contra los mismos días del otro.
+  const hasta = enCurso ? idxHoy : dias.length - 1;
   const faltanDias = enCurso && idxHoy < dias.length - 1;
   const enFuturo = dias[0] > hoy;
 
@@ -7034,7 +7045,9 @@ function ComparativoView({ pedidos, historico }) {
     const diasAntes = diasDePeriodo(periodo, elegida.inicio);
     // Completo aunque tenga más días que el de ahora: febrero contra enero
     // se comía los días 29, 30 y 31 de enero.
-    antes = resumenDias(porFecha, diasAntes, diasAntes.length - 1);
+    antes = resumenDias(porFecha, diasAntes, enCurso ? hasta : diasAntes.length - 1);
+    // La línea del mes en la gráfica sí va completa, para ver a dónde llegó.
+    if (enCurso) antes.porDia = resumenDias(porFecha, diasAntes, diasAntes.length - 1).porDia;
     // Mes viejo sin pedidos en la app: se usa el total de la libreta (y solo
     // se puede comparar si el mes ya terminó; la libreta no dice por día).
     if (periodo === "mes" && !antes.hayPedidos && libretaDe(elegida.inicio)) {
@@ -7050,7 +7063,8 @@ function ComparativoView({ pedidos, historico }) {
 
   const promedio = (r) => (r && r.pedidos ? r.vendido / r.pedidos : r && r.pedidos === 0 ? 0 : null);
   const tarjetas = [
-    { label: "Vendido", valor: money(ahora.vendido), a: ahora.vendido, b: antes?.vendido, dinero: true },
+    { label: "Cobrado", valor: money(ahora.vendido), a: ahora.vendido, b: antes?.vendido, dinero: true },
+    // (pedidos y kilos: solo los entregados)
     { label: "Pedidos", valor: ahora.pedidos, a: ahora.pedidos, b: antes?.pedidos },
     { label: "Kilos de paella", valor: `${Math.round(ahora.kg * 10) / 10} kg`, a: ahora.kg, b: antes?.kg },
     { label: "Pedido promedio", valor: money(promedio(ahora)), a: promedio(ahora), b: promedio(antes), dinero: true },
@@ -7123,7 +7137,7 @@ function ComparativoView({ pedidos, historico }) {
 
       {faltanDias && periodo !== "dia" && !soloLibreta && (
         <p className="mb-3 text-xs text-muted-foreground">
-          {periodo === "semana" ? "Semana completa, de lunes a domingo." : "Mes completo."} Los días que faltan cuentan con los pedidos ya apuntados.
+          Solo cuenta el dinero ya cobrado y los pedidos ya entregados, hasta hoy; se compara contra los mismos días.
         </p>
       )}
       {soloLibreta && (
@@ -9397,7 +9411,7 @@ function ReportesView({ pedirGasto = 0, pedidos, historico, onGuardarHistorico, 
             descripcion={`Pedidos entregados en ${anio}, por día de la semana`}
             datos={porDiaSemana}
             x="dia"
-            series={[{ key: "valor", label: "Vendido", color: COLOR_AZUL }]}
+            series={[{ key: "valor", label: "Cobrado", color: COLOR_AZUL }]}
             tendencia={diaFuerte ? { texto: `El ${diaFuerte.nombre} es el día más fuerte: ${diaFuerte.pedidos} pedidos, ${Math.round(diaFuerte.pct)}% de lo vendido.`, sube: null } : null}
           />
 
@@ -19616,6 +19630,30 @@ body:has(input:focus, textarea:focus) .af-fab { opacity: 0; pointer-events: none
 .af-modal-header { font-family: inherit; font-size: var(--text-lg); font-weight: 600; background: hsl(var(--popover)); }
 .af-modal-footer { background: hsl(var(--popover)); }
 @media (min-width: 700px) { .af-modal { border-radius: var(--radius-xl); } }
+/* Ventanas que entran y salen suave (12 dic 2026), con la misma curva que
+   las hojas de las listas: en el celular suben desde abajo; en pantalla
+   grande aparecen con un pequeño acercamiento. Solo se anima transform y
+   opacidad (lo barato): el iPhone Duo se trababa con sombras y desenfoque.
+   La rayita de arriba avisa que la hoja se puede bajar para cerrarla. */
+@keyframes af-fondo-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes af-fondo-out { from { opacity: 1; } to { opacity: 0; } }
+@keyframes af-hoja-in { from { transform: translateY(100%); } to { transform: translateY(0); } }
+@keyframes af-hoja-out { from { transform: translateY(var(--desde, 0px)); } to { transform: translateY(100%); } }
+@keyframes af-ventana-in { from { opacity: 0; transform: scale(0.96); } to { opacity: 1; transform: scale(1); } }
+@keyframes af-ventana-out { from { opacity: 1; transform: scale(1); } to { opacity: 0; transform: scale(0.96); } }
+.af-modal-overlay[data-state=open] { animation: af-fondo-in 0.3s ease-out; }
+.af-modal-overlay[data-state=closed] { animation: af-fondo-out 0.25s ease-in forwards; }
+.af-modal-overlay[data-state=open] > [role=dialog] { animation: af-ventana-in 0.22s cubic-bezier(0.32, 0.72, 0, 1); }
+.af-modal-overlay[data-state=closed] > [role=dialog] { animation: af-ventana-out 0.18s ease-in forwards; }
+@media (max-width: 699px) {
+  .af-modal-overlay:not(.af-modal-overlay-center)[data-state=open] > [role=dialog] { animation: af-hoja-in 0.45s cubic-bezier(0.32, 0.72, 0, 1); }
+  .af-modal-overlay:not(.af-modal-overlay-center)[data-state=closed] > [role=dialog] { animation: af-hoja-out 0.28s cubic-bezier(0.32, 0.72, 0, 1) forwards; }
+  .af-modal::before { content: ""; flex-shrink: 0; width: 40px; height: 5px; margin: 8px auto 0; border-radius: 999px; background: hsl(var(--muted-foreground) / 0.35); }
+  .af-modal-header { touch-action: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .af-modal-overlay, .af-modal-overlay > [role=dialog] { animation: none !important; }
+}
 /* Tarjetas (Card): esquina de 16px y orilla finita, sin sombra. */
 .af-card { background: hsl(var(--card)); border: none; border-radius: var(--radius-lg); box-shadow: 0 0 0 1px hsl(var(--foreground) / 0.1); }
 .af-card.cursor-pointer:hover { transform: none; box-shadow: 0 0 0 1px hsl(var(--foreground) / 0.18); }
