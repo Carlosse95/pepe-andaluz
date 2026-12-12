@@ -57,6 +57,7 @@ import {
   subirTicket, verTicket, leerTicket, subirRecibo,
   registrarMovimientos, listarMovimientos, pedirAvisos, probarAvisos,
 } from "./nube.js";
+import { toqueAlDeslizar } from "./toquesFirmes.js";
 import { estadoAvisos, activarAvisos, apagarAvisos, refrescarSuscripcion, vigilarEnApp } from "./avisos.js";
 
 // Las claves del almacén que la app mantiene sincronizadas con la nube. Es la
@@ -2724,8 +2725,10 @@ function OrderCard({ pedido, onClick, showFecha, onCambiarEstado, onEnviarAvisoW
   // marcar "Entregado" la tarjeta salta de la lista de pendientes a la de
   // entregados (listas distintas) y React la desmonta y monta de nuevo,
   // perdiendo cualquier estado propio antes de que el botón llegue a mostrarse.
+  // Si el toque era para deslizar o frenar la lista, no se abre el pedido
+  // (Carlos, 12 dic 2026: entraba a editar sin querer). Ver toquesFirmes.js.
   return (
-    <Card className="af-ticket p-4 mb-3 cursor-pointer" onClick={onClick}>
+    <Card className="af-ticket p-4 mb-3 cursor-pointer" onClick={(e) => { if (!toqueAlDeslizar(e.currentTarget)) onClick?.(e); }}>
       <div className="flex items-start justify-between gap-2 flex-wrap">
         <div className="min-w-0 flex-1 basis-36">
           <div className="flex items-baseline gap-2 flex-wrap">
@@ -4274,7 +4277,7 @@ function HoyView({ clientes, pedidosHoy, pedidos, config, nombre, onAbrir, onMar
               </Ayuda>
               {entregadosSinPagar.map(({ pedido, saldo }) => (
                 <div key={pedido.id} className="af-confirmar-row">
-                  <button className="flex-1 min-w-0 af-fila-limpia" onClick={() => onAbrir && onAbrir(pedido)}>
+                  <button className="flex-1 min-w-0 af-fila-limpia" onClick={(e) => { if (onAbrir && !toqueAlDeslizar(e.currentTarget)) onAbrir(pedido); }}>
                     <div className="af-confirmar-nombre">{pedido.clienteNombre}</div>
                     <div className="af-ink-soft text-sm">
                       {fmtFolio(pedido.folio, "#")} · {fmtDateHuman(pedido.fecha)}
@@ -4375,7 +4378,7 @@ function HoyView({ clientes, pedidosHoy, pedidos, config, nombre, onAbrir, onMar
               </Ayuda>
               {paraResena.map((pedido) => (
                 <div key={pedido.id} className="af-confirmar-row">
-                  <button className="flex-1 min-w-0 af-fila-limpia" onClick={() => onAbrir && onAbrir(pedido)}>
+                  <button className="flex-1 min-w-0 af-fila-limpia" onClick={(e) => { if (onAbrir && !toqueAlDeslizar(e.currentTarget)) onAbrir(pedido); }}>
                     <div className="af-confirmar-nombre">{pedido.clienteNombre}</div>
                     <div className="af-ink-soft text-sm">
                       {fmtFolio(pedido.folio, "#")} · {fmtDateHuman(pedido.fecha)}
@@ -4653,7 +4656,7 @@ function AgendaView({ pedidos, config, onAbrir, onCambiarEstado, onEnviarAvisoWh
 
 function PresupuestoCard({ presupuesto, onClick, onAceptar }) {
   return (
-    <Card className="af-ticket p-4 mb-3 cursor-pointer" onClick={onClick}>
+    <Card className="af-ticket p-4 mb-3 cursor-pointer" onClick={(e) => { if (!toqueAlDeslizar(e.currentTarget)) onClick?.(e); }}>
       <div className="flex items-start justify-between gap-2 flex-wrap">
         <div className="min-w-0 flex-1 basis-36">
           <div className="flex items-baseline gap-2 flex-wrap">
