@@ -7476,10 +7476,17 @@ function ReportesView({ pedirGasto = 0, pedidos, historico, onGuardarHistorico, 
   const completoDe = {}; // nombre sin "medio kilo" -> id del producto de kilo completo
   (config?.extras || []).forEach((e) => { if (!esMedioKilo(e)) completoDe[sinMedio(e.nombre)] = e.id; });
 
+  // El dinero de cada platillo es lo COBRADO (la parte pagada del pedido,
+  // adelantos incluidos, en el mes de entrega); lo que se cuenta en kilos o
+  // piezas sigue siendo la comida que de verdad salió (pedidos entregados).
   const porProducto = {};
   pedidos.forEach((p) => {
     const [y] = p.fecha.split("-").map(Number);
-    if (y !== anio || !esVentaHecha(p)) return;
+    if (y !== anio) return;
+    const totalP = parseFloat(p.total) || 0;
+    const parte = totalP > 0 ? Math.min(1, cobradoDePedido(p) / totalP) : 0;
+    const salio = esVentaHecha(p);
+    if (!salio && parte <= 0) return;
     if (mesVentas !== "todo" && Number(p.fecha.slice(5, 7)) - 1 !== mesVentas) return;
     p.items.forEach((it) => {
       const medio = it.tipo !== "paella" && esMedioKilo(it);
@@ -7491,8 +7498,8 @@ function ReportesView({ pedirGasto = 0, pedidos, historico, onGuardarHistorico, 
       if (!porProducto[clave]) {
         porProducto[clave] = { clave, nombre, valor: 0, cuanto: 0, unidad: u.unidad, esPaella: it.tipo === "paella" };
       }
-      porProducto[clave].valor += it.subtotal || 0;
-      porProducto[clave].cuanto += u.cuanto;
+      porProducto[clave].valor += (it.subtotal || 0) * parte;
+      if (salio) porProducto[clave].cuanto += u.cuanto;
     });
   });
   const todosLosProductos = Object.values(porProducto).sort((a, b) => b.valor - a.valor);
@@ -8255,16 +8262,25 @@ function ReportesView({ pedirGasto = 0, pedidos, historico, onGuardarHistorico, 
     delMes[clave].volumen += campos.volumen;
     delMes[clave].ingreso += campos.ingreso;
   };
+  // Solo el dinero que ya entró (Carlos, 12 dic 2026): de cada pedido se
+  // cuenta la parte COBRADA, adelantos incluidos, en el mes de su ENTREGA (un
+  // anticipo de hoy para enero cuenta en enero). Si de un pedido de $1,000
+  // dieron $400, cada platillo cuenta al 40%: su ingreso y también su
+  // volumen, para que el costo sea el de esa misma parte y el margen no mienta.
   pedidos.forEach((p) => {
-    if (Number(p.fecha.split("-")[0]) !== anio || !esVentaHecha(p)) return;
+    if (Number(p.fecha.split("-")[0]) !== anio) return;
+    const totalP = parseFloat(p.total) || 0;
+    const parte = totalP > 0 ? Math.min(1, cobradoDePedido(p) / totalP) : 0;
+    if (parte <= 0) return;
     const mes = Number(p.fecha.split("-")[1]) - 1;
+    const acumularParte = (clave, campos) => acumular(clave, { volumen: campos.volumen * parte, ingreso: campos.ingreso * parte }, mes);
     (p.items || []).forEach((it) => {
       if (it.tipo === "paella") {
         // Solo la paella en sí: los extras (langosta, chorizo) se cobran aparte
         // y tienen su propio costo, así no se ensucia el margen del platillo.
-        acumular("paella:" + it.paellaId, { volumen: it.kg || 0, ingreso: aplicarPct((it.kg || 0) * (it.precioKg || 0), it.descuento) }, mes);
+        acumularParte("paella:" + it.paellaId, { volumen: it.kg || 0, ingreso: aplicarPct((it.kg || 0) * (it.precioKg || 0), it.descuento) });
       } else if (it.tipo === "extra") {
-        acumular("extra:" + it.extraId, { volumen: it.cantidad || 0, ingreso: it.subtotal || 0 }, mes);
+        acumularParte("extra:" + it.extraId, { volumen: it.cantidad || 0, ingreso: it.subtotal || 0 });
       }
     });
   });
@@ -8514,13 +8530,14 @@ function ReportesView({ pedirGasto = 0, pedidos, historico, onGuardarHistorico, 
   // Un solo recorrido de los pedidos entregados del año, guardado: Reportes se
   // redibuja con cada tecla de los formularios y esto no cambia con ellas.
   const { ventasDelAnio, porDiaSemana, diaFuerte, clientesDelAnio, repiten, ticketPromedio } = useMemo(() => {
-    const ventas = pedidos.filter((p) => p.fecha.startsWith(anio + "-") && esVentaHecha(p));
+    // Dinero que ya entró, en el día de la ENTREGA (adelantos incluidos).
+    const ventas = pedidos.filter((p) => p.fecha.startsWith(anio + "-") && cobradoDePedido(p) > 0);
     const dias = DIAS_CORTOS.map((dia) => ({ dia, valor: 0, pedidos: 0 }));
     const NOMBRES = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"];
     const porCliente = new Map();
     let total = 0;
     ventas.forEach((p) => {
-      const t = Number(p.total) || 0;
+      const t = cobradoDePedido(p);
       total += t;
       const d = dias[diaSemana(p.fecha)];
       d.valor += t;
@@ -8786,7 +8803,7 @@ function ReportesView({ pedirGasto = 0, pedidos, historico, onGuardarHistorico, 
               <div className="af-rent-barra-fill" style={{ width: `${Math.max(0, Math.min(100, margenRent * 100))}%` }} />
             </div>
             <div className="af-rent-resumen-pies">
-              <span>Vendido <strong>{money(ingresoRent)}</strong></span>
+              <span>Cobrado <strong>{money(ingresoRent)}</strong></span>
               <span>Costó hacerlos <strong>{money(costoRent)}</strong></span>
             </div>
             {/* La duda de siempre: este número no es lo que quedó al final del
@@ -8830,7 +8847,7 @@ function ReportesView({ pedirGasto = 0, pedidos, historico, onGuardarHistorico, 
                         />
                       </div>
                       <div className="af-rent-mes-pie">
-                        Vendido {money(m.ingreso)} · Costó {money(m.costo)}
+                        Cobrado {money(m.ingreso)} · Costó {money(m.costo)}
                       </div>
                     </div>
                   );
@@ -8917,7 +8934,7 @@ function ReportesView({ pedirGasto = 0, pedidos, historico, onGuardarHistorico, 
                       <div className="af-rent-nombre">{f.nombre}</div>
                       <div className="af-rent-sub">
                         {f.volumen > 0
-                          ? `Vendido en ${anio}: ${fmtCantidadVendida(f.volumen, f.unidad)}`
+                          ? `Cobrado en ${anio}: equivale a ${fmtCantidadVendida(f.volumen, f.unidad)}`
                           : `Sin ventas en ${anio}`}
                       </div>
                     </div>
@@ -9408,11 +9425,11 @@ function ReportesView({ pedirGasto = 0, pedidos, historico, onGuardarHistorico, 
         <>
           <GraficaBarras
             titulo="Qué días se vende más"
-            descripcion={`Pedidos entregados en ${anio}, por día de la semana`}
+            descripcion={`Dinero cobrado en ${anio}, por día de entrega`}
             datos={porDiaSemana}
             x="dia"
             series={[{ key: "valor", label: "Cobrado", color: COLOR_AZUL }]}
-            tendencia={diaFuerte ? { texto: `El ${diaFuerte.nombre} es el día más fuerte: ${diaFuerte.pedidos} pedidos, ${Math.round(diaFuerte.pct)}% de lo vendido.`, sube: null } : null}
+            tendencia={diaFuerte ? { texto: `El ${diaFuerte.nombre} es el día más fuerte: ${diaFuerte.pedidos} pedidos, ${Math.round(diaFuerte.pct)}% de lo cobrado.`, sube: null } : null}
           />
 
           <Card className="mb-5 p-4">
