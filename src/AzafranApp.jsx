@@ -6779,7 +6779,7 @@ function GraficaBarras({ titulo, descripcion, datos, x, series, formato = money,
             <ChartTooltip cursor={false} content={<ChartTooltipContent valueFormatter={formato} />} />
             {series.map((s) => (
               <Bar key={s.key} dataKey={s.key} fill={`var(--color-${s.key})`} radius={8}>
-                {colorDe && datos.map((d, i) => <Cell key={i} fill={colorDe(d)} />)}
+                {(s.colorDe || colorDe) && datos.map((d, i) => <Cell key={i} fill={(s.colorDe || colorDe)(d)} />)}
               </Bar>
             ))}
           </BarChart>
@@ -7126,7 +7126,13 @@ function ComparativoView({ pedidos, historico }) {
   let acumB = 0;
   const datos =
     periodo === "semana"
-      ? DIAS_CORTOS.map((d, i) => ({ x: d, esta: i <= hasta ? ahora.porDia[i] : null, antes: antes?.porDia?.length ? antes.porDia[i] : null }))
+      ? DIAS_CORTOS.map((d, i) => ({
+          x: d,
+          // Día que no ha llegado: su barra es lo ya adelantado, en otro color.
+          esta: i <= hasta ? ahora.porDia[i] : adelantado[i] > 0 ? adelantado[i] : null,
+          porLlegar: i > hasta,
+          antes: antes?.porDia?.length ? antes.porDia[i] : null,
+        }))
       : periodo === "mes"
         ? Array.from({ length: Math.max(dias.length, antes?.porDia?.length || 0) }, (_, i) => {
             const hayAntes = i < (antes?.porDia?.length || 0);
@@ -7206,11 +7212,12 @@ function ComparativoView({ pedidos, historico }) {
           x="x"
           alto={220}
           series={[
-            { key: "esta", label: "Esta semana", color: COLOR_WINE },
+            { key: "esta", label: "Esta semana", color: COLOR_WINE, colorDe: (d) => (d.porLlegar ? COLOR_GOLD : COLOR_WINE) },
             ...(antes?.porDia?.length > 0 ? [{ key: "antes", label: etiquetaAntes, color: "#C9D6E3" }] : []),
           ]}
           leyenda={[
             { label: "Esta semana", color: COLOR_WINE },
+            ...(datos.some((d) => d.porLlegar && d.esta) ? [{ label: "Adelantado (día por llegar)", color: COLOR_GOLD }] : []),
             ...(antes?.porDia?.length > 0 ? [{ label: etiquetaAntes, color: "#C9D6E3" }] : []),
           ]}
         />
