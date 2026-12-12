@@ -3,6 +3,8 @@ import { Check, ChevronsUpDown } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
+import { Drawer, DrawerContent, DrawerTitle } from "@/components/ui/drawer";
+import { esCelularAhora } from "@/hooks/use-mobile";
 
 // Combobox de shadcn/ui (Popover + Command) para TODAS las listas de la app.
 // Se usa igual que el <select> de antes, para no tocar la lógica de cada
@@ -49,12 +51,61 @@ function Combobox({ value, onChange, children, className, style, disabled, place
   // cerraba antes de elegir la opción y no se aplicaba nada.
   const botonRef = React.useRef(null);
   const [dentroDe, setDentroDe] = React.useState(undefined);
+  // En el celular la lista sale como hoja desde abajo (Carlos, 12 dic 2026:
+  // en gastos las listas quedaban tapadas y no se sentían fluidas). El
+  // cuadrito flotante se acomodaba según el espacio al abrir, y al salir el
+  // teclado (buscador) o moverse la página quedaba debajo del teclado o
+  // cortado. La hoja siempre ocupa el mismo lugar, se sube sola encima del
+  // teclado, tiene renglones grandes y se cierra deslizándola hacia abajo.
+  // Si el campo ya está DENTRO de una hoja (los filtros), se queda el
+  // cuadrito: una hoja encima de otra estorba más de lo que ayuda.
+  const [enHoja, setEnHoja] = React.useState(false);
+  const elegir = (o) => {
+    if (o.valor !== String(value ?? "")) onChange?.({ target: { value: o.valor } });
+    setAbierto(false);
+  };
+  const lista = (grande) => (
+    <Command>
+      {conBuscador && <CommandInput data-teclear placeholder="Buscar…" className={grande ? "h-11 text-base" : "h-9"} />}
+      {/* La lista nunca pasa del espacio libre en la pantalla: en un
+          iPhone con la barra de Safari no cabía ni arriba ni abajo y se
+          salía por arriba, escondida bajo el encabezado. Ahora se encoge
+          y se desplaza por dentro. */}
+      <CommandList className={grande
+        ? "max-h-[min(60dvh,520px)] overscroll-contain"
+        : conBuscador
+          ? "max-h-[min(300px,calc(var(--radix-popover-content-available-height)-44px))]"
+          : "max-h-[min(300px,var(--radix-popover-content-available-height))]"}>
+        <CommandEmpty>No hay coincidencias.</CommandEmpty>
+        <CommandGroup>
+          {opciones.map((o, i) => (
+            <CommandItem
+              key={o.valor + "_" + i}
+              value={o.texto + " " + i}
+              keywords={[o.texto]}
+              disabled={o.deshabilitada}
+              className={grande ? "min-h-11 text-base" : undefined}
+              onSelect={() => elegir(o)}
+            >
+              <span className="truncate">{o.texto}</span>
+              <Check className={cn("ml-auto size-4 shrink-0", o.valor === String(value ?? "") ? "opacity-100" : "opacity-0")} />
+            </CommandItem>
+          ))}
+        </CommandGroup>
+      </CommandList>
+    </Command>
+  );
 
   return (
+    <>
     <Popover
-      open={abierto}
+      open={abierto && !enHoja}
       onOpenChange={(o) => {
-        if (o) setDentroDe(botonRef.current?.closest("[data-slot=drawer-content]") || undefined);
+        if (o) {
+          const hoja = botonRef.current?.closest("[data-slot=drawer-content]") || undefined;
+          setDentroDe(hoja);
+          setEnHoja(!hoja && esCelularAhora());
+        }
         setAbierto(o);
       }}
     >
@@ -97,37 +148,16 @@ function Combobox({ value, onChange, children, className, style, disabled, place
         onOpenAutoFocus={(e) => { if (!conBuscador || window.matchMedia?.("(pointer: coarse)").matches) e.preventDefault(); }}
         onClick={(e) => e.stopPropagation()}
       >
-        <Command>
-          {conBuscador && <CommandInput data-teclear placeholder="Buscar…" className="h-9" />}
-          {/* La lista nunca pasa del espacio libre en la pantalla: en un
-              iPhone con la barra de Safari no cabía ni arriba ni abajo y se
-              salía por arriba, escondida bajo el encabezado. Ahora se encoge
-              y se desplaza por dentro. */}
-          <CommandList className={conBuscador
-            ? "max-h-[min(300px,calc(var(--radix-popover-content-available-height)-44px))]"
-            : "max-h-[min(300px,var(--radix-popover-content-available-height))]"}>
-            <CommandEmpty>No hay coincidencias.</CommandEmpty>
-            <CommandGroup>
-              {opciones.map((o, i) => (
-                <CommandItem
-                  key={o.valor + "_" + i}
-                  value={o.texto + " " + i}
-                  keywords={[o.texto]}
-                  disabled={o.deshabilitada}
-                  onSelect={() => {
-                    if (o.valor !== String(value ?? "")) onChange?.({ target: { value: o.valor } });
-                    setAbierto(false);
-                  }}
-                >
-                  <span className="truncate">{o.texto}</span>
-                  <Check className={cn("ml-auto size-4 shrink-0", o.valor === String(value ?? "") ? "opacity-100" : "opacity-0")} />
-                </CommandItem>
-              ))}
-            </CommandGroup>
-          </CommandList>
-        </Command>
+        {lista(false)}
       </PopoverContent>
     </Popover>
+    <Drawer open={abierto && enHoja} onOpenChange={(o) => { if (!o) setAbierto(false); }}>
+      <DrawerContent className="pb-2" aria-describedby={undefined} onClick={(e) => e.stopPropagation()}>
+        <DrawerTitle className="px-2 pb-1 pt-3 text-center text-sm text-muted-foreground">{title || "Elige una opción"}</DrawerTitle>
+        <div className="mx-auto w-full max-w-lg px-1">{enHoja && lista(true)}</div>
+      </DrawerContent>
+    </Drawer>
+    </>
   );
 }
 

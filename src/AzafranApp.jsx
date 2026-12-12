@@ -2515,7 +2515,7 @@ function NumberField({ value, onChange, min, className, disabled, enKilos, diner
   const commit = () => {
     const v = leerNumero(text, enKilos, dinero);
     if (enKilos && v > 0 && !Number.isInteger(v)) {
-      if (v !== value) toast.warning("Los kilos van enteros, de 1 en 1. El medio kilo de bacalao y de solomillo está aparte en la lista.", { id: "kilos-enteros", duration: 5000, style: { pointerEvents: "none" } });
+      if (v !== value) toast.warning("Los kilos van enteros, de 1 en 1. El medio kilo de bacalao y de solomillo está aparte en la lista.", { id: "kilos-enteros", testId: "kilos-enteros", duration: 5000 });
       setText(String(value));
       return;
     }
@@ -13840,7 +13840,7 @@ function NuevoPedidoView({ config, clientes, pedidos = [], form, setForm, onAddC
   // (ej. anticipo por transferencia, resto en efectivo) en vez de un solo monto.
   const agregarAbono = () => {
     const monto = parseFloat(abonoDraft.monto) || 0;
-    if (monto <= 0) { toast.warning("Escribe cuánto te pagaron."); return; }
+    if (monto <= 0) { toast.warning("Escribe cuánto te pagaron.", { id: "falta-pago", testId: "falta-pago" }); return; }
     setForm((prev) => ({ ...prev, abonos: [...(prev.abonos || []), { id: uid(), monto, metodo: abonoDraft.metodo }] }));
     setAbonoDraft({ monto: 0, metodo: "efectivo" });
     setMostrarOtroMetodo(false);
@@ -14881,9 +14881,12 @@ export default function App() {
   const showToast = (msg, tipo = "ok") => {
     // id = el texto: si sale el mismo aviso varias veces seguidas, se
     // reemplaza en lugar de apilarse uno encima de otro.
-    if (tipo === "error") toast.error(msg, { id: "err:" + msg, duration: 5000 });
-    // El toque pasa de largo: en el celular tapaba la flecha de regresar.
-    else toast.success(msg, { id: "ok:" + msg, duration: 2500, style: { pointerEvents: "none" } });
+    // Se quitan deslizándolos hacia arriba o con un toque (testId = id, lo
+    // usa el Toaster para saber cuál quitar). Antes los verdes dejaban pasar
+    // el dedo para no tapar la flecha de regresar, pero así no se podían
+    // quitar (Carlos, 12 dic 2026); ahora un toque los quita.
+    if (tipo === "error") toast.error(msg, { id: "err:" + msg, testId: "err:" + msg, duration: 5000 });
+    else toast.success(msg, { id: "ok:" + msg, testId: "ok:" + msg, duration: 2500 });
   };
 
 
@@ -15760,7 +15763,7 @@ export default function App() {
         const valorBase = conocida ? normalizarComoPantalla(key, JSON.parse(conocida.raw)) : null;
         // En los pedidos, además, el total y el saldo se sacan de nuevo.
         const junto = juntarClave(key, valorBase, JSON.parse(rawAGuardar), valorNube, borrados, (p) =>
-          toast.warning(`Ojo con el pedido ${deQuien(p)}: lo cobraron en dos aparatos. Suma ${money(p.pagado)} y el total es ${money(p.total)}. Revísalo.`, { id: "doble-" + p.id, duration: 30000 }));
+          toast.warning(`Ojo con el pedido ${deQuien(p)}: lo cobraron en dos aparatos. Suma ${money(p.pagado)} y el total es ${money(p.total)}. Revísalo.`, { id: "doble-" + p.id, testId: "doble-" + p.id, duration: 30000 }));
         rawAGuardar = JSON.stringify(junto);
         // La hora del choque es de ANTES de bajar el valor: nunca es más nueva
         // que él; si alguien guardó en medio, se vuelve a chocar y a juntar.
