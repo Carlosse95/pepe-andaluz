@@ -7076,6 +7076,10 @@ function ComparativoView({ pedidos, historico }) {
   const elegida = opciones.find((o) => o.id === contra) || opciones.find((o) => o.id === "anio1") || opciones[0];
 
   const ahora = resumenDias(porFecha, dias, hasta);
+  // Días que todavía no llegan: lo que ya adelantaron (sí es dinero que
+  // entró), aparte, sin sumarse a la comparación (12 dic 2026: José dejó de
+  // ver el domingo).
+  const adelantado = resumenDias(porFecha, dias, dias.length - 1).porDia;
   let antes = null;
   let soloLibreta = false;
   if (elegida) {
@@ -7122,7 +7126,7 @@ function ComparativoView({ pedidos, historico }) {
   let acumB = 0;
   const datos =
     periodo === "semana"
-      ? DIAS_CORTOS.map((d, i) => ({ x: d, esta: i <= hasta ? ahora.porDia[i] : null, antes: antes?.porDia?.length && i <= hasta ? antes.porDia[i] : null }))
+      ? DIAS_CORTOS.map((d, i) => ({ x: d, esta: i <= hasta ? ahora.porDia[i] : null, antes: antes?.porDia?.length ? antes.porDia[i] : null }))
       : periodo === "mes"
         ? Array.from({ length: Math.max(dias.length, antes?.porDia?.length || 0) }, (_, i) => {
             const hayAntes = i < (antes?.porDia?.length || 0);
@@ -7249,8 +7253,14 @@ function ComparativoView({ pedidos, historico }) {
                   {f > hoy && <span className="ml-1 text-xs text-muted-foreground">· apuntado</span>}
                 </span>
                 <span className="flex items-center gap-3">
-                  <span className="font-semibold text-foreground">{i <= hasta ? money(ahora.porDia[i]) : "—"}</span>
-                  {antes?.porDia?.length > 0 && i <= hasta && i < antes.porDia.length && (
+                  {i <= hasta ? (
+                    <span className="font-semibold text-foreground">{money(ahora.porDia[i])}</span>
+                  ) : adelantado[i] > 0 ? (
+                    <span className="text-right text-xs text-muted-foreground"><span className="font-semibold text-foreground">{money(adelantado[i])}</span> adelantado</span>
+                  ) : (
+                    <span className="font-semibold text-foreground">—</span>
+                  )}
+                  {antes?.porDia?.length > 0 && i < antes.porDia.length && (
                     <span className="w-24 text-right text-xs text-muted-foreground">{money(antes.porDia[i])}</span>
                   )}
                 </span>
