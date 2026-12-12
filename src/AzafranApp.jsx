@@ -58,6 +58,7 @@ import {
   registrarMovimientos, listarMovimientos, pedirAvisos, probarAvisos,
 } from "./nube.js";
 import { toqueAlDeslizar } from "./toquesFirmes.js";
+import { esCelularAhora } from "@/hooks/use-mobile";
 import { estadoAvisos, activarAvisos, apagarAvisos, refrescarSuscripcion, vigilarEnApp } from "./avisos.js";
 
 // Las claves del almacén que la app mantiene sincronizadas con la nube. Es la
@@ -14733,6 +14734,9 @@ function useNuevaVersion() {
 }
 
 export default function App() {
+  // Botón "+": menú en pantalla grande, hoja desde abajo en el celular.
+  const [menuCrear, setMenuCrear] = useState(false);
+  const [hojaCrear, setHojaCrear] = useState(false);
   const [cargando, setCargando] = useState(true);
   const [pedidos, setPedidos] = useState([]);
   // Los pedidos de este momento, para comparar contra lo que llega de la nube.
@@ -17542,10 +17546,39 @@ export default function App() {
             nuevo presupuesto) a un toque desde cualquier pantalla. Con el
             menú de shadcn (DropdownMenu) para que se vea como el resto de la
             app. No sale dentro del formulario de pedido. */}
+        {/* En el celular el "+" abre una hoja desde abajo, igual que las
+            listas (Carlos, 12 dic 2026: el menú chiquito se sentía brusco).
+            En pantalla grande se queda el menú. */}
         {view !== "nuevo" && (
-          <MenuS modal={false}>
+          <>
+          <Drawer open={hojaCrear} onOpenChange={setHojaCrear}>
+            <DrawerContent aria-describedby={undefined}>
+              <DrawerTitle className="px-2 pb-1 pt-3 text-center text-sm text-muted-foreground">¿Qué quieres crear?</DrawerTitle>
+              <div className="mx-auto flex w-full max-w-lg flex-col gap-2 px-2 pb-2 pt-2">
+                {[
+                  { icono: CirclePlus, texto: "Nuevo pedido", hacer: () => goToNuevoPedido() },
+                  { icono: Receipt, texto: "Nuevo gasto", hacer: () => { setError(""); setView("reportes"); setPedirGasto((n) => n + 1); } },
+                  { icono: FileText, texto: "Nuevo presupuesto", hacer: () => goToNuevoPresupuesto() },
+                ].map(({ icono: Icono, texto, hacer }) => (
+                  <button
+                    key={texto}
+                    type="button"
+                    className="flex min-h-14 w-full items-center gap-4 rounded-2xl bg-muted/60 px-4 text-left text-base font-semibold text-foreground transition-transform active:scale-[0.98] active:bg-muted"
+                    onClick={() => { setHojaCrear(false); hacer(); }}
+                  >
+                    <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground"><Icono className="size-5" /></span>
+                    {texto}
+                  </button>
+                ))}
+              </div>
+            </DrawerContent>
+          </Drawer>
+          <MenuS modal={false} open={menuCrear} onOpenChange={(o) => {
+            if (o && esCelularAhora()) { setHojaCrear(true); return; }
+            setMenuCrear(o);
+          }}>
             <MenuSTrigger asChild>
-              <Button variant="ghost" size="icon" className="af-fab af-vidrio" aria-label="Crear nuevo"><Plus /></Button>
+              <Button variant="ghost" size="icon" className="af-fab af-vidrio" aria-label="Crear nuevo" data-hoja={hojaCrear ? "open" : undefined}><Plus /></Button>
             </MenuSTrigger>
             <MenuSContent side="top" align="end" sideOffset={12} className="af-fab-menu min-w-56 rounded-2xl p-1.5">
               <MenuSItem onSelect={() => goToNuevoPedido()}><CirclePlus /> Nuevo pedido</MenuSItem>
@@ -17553,6 +17586,7 @@ export default function App() {
               <MenuSItem onSelect={() => goToNuevoPresupuesto()}><FileText /> Nuevo presupuesto</MenuSItem>
             </MenuSContent>
           </MenuS>
+          </>
         )}
 
         <div className="af-content">
@@ -18971,7 +19005,7 @@ body:has(input:focus, textarea:focus) .af-fab { opacity: 0; pointer-events: none
 .dark .af-vidrio::before { background: linear-gradient(to bottom, rgba(255,255,255,0.22), rgba(255,255,255,0)); }
 .dark .af-vidrio:hover { color: hsl(var(--foreground)); }
 .af-fab svg { width: 26px; height: 26px; }
-.af-fab[data-state=open] svg { transform: rotate(45deg); }
+.af-fab[data-state=open] svg, .af-fab[data-hoja=open] svg { transform: rotate(45deg); }
 .af-fab svg { transition: transform 0.2s ease; }
 .af-fab-menu [role=menuitem] { min-height: 44px; font-size: var(--text-base); gap: 12px; }
 /* Que el último renglón de cada pantalla no quede debajo del "+". */
