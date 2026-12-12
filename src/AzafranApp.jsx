@@ -2876,7 +2876,12 @@ function OrderCard({ pedido, onClick, showFecha, onCambiarEstado, onEnviarAvisoW
 
       <div className="flex items-center justify-between mt-2">
         <span className="af-total">{money(pedido.total)}</span>
-        {pedido.saldo > 0.5 && <span className="af-saldo">Saldo {money(pedido.saldo)}</span>}
+        {/* Sin ningún pago, el saldo es el mismo total: decía la cifra dos veces. */}
+        {pedido.saldo > 0.5 && (
+          Math.abs(pedido.saldo - (parseFloat(pedido.total) || 0)) < 0.5
+            ? <span className="af-saldo">Sin pagar</span>
+            : <span className="af-saldo">Falta {money(pedido.saldo)}</span>
+        )}
       </div>
     </Card>
   );
@@ -3017,7 +3022,7 @@ function MenuFlotante({ className = "", alto = 216, children, ...props }) {
     if (!ancla) return undefined;
     const destapadas = [];
     for (let el = ancla.parentElement; el && el !== document.body; el = el.parentElement) {
-      if (el.classList.contains("af-card")) { destapadas.push([el, el.style.overflow]); el.style.overflow = "visible"; }
+      if (el.classList.contains("af-card") || el.classList.contains("af-plegado-dentro") || el.classList.contains("af-colapsable")) { destapadas.push([el, el.style.overflow]); el.style.overflow = "visible"; }
     }
     // Si la lista no flota sino que abre espacio en su renglón (los extras del
     // catálogo), nada más se recorre la ventana hasta que se vea completa.
@@ -4425,7 +4430,38 @@ function PanelPlegable({ icono, titulo, resumen, tono, abierto, onToggle, apilad
         )}
         <CircleChevronRight size={16} className={"af-plegable-flecha" + (abierto ? " abierta" : "")} />
       </button>
-      {abierto && <div className="af-plegable-cuerpo">{children}</div>}
+      <Plegado abierto={abierto}><div className="af-plegable-cuerpo">{children}</div></Plegado>
+    </div>
+  );
+}
+
+// Lo que se abre y se cierra (secciones, días de la agenda, grupos) se
+// despliega y se recoge suave en vez de aparecer de golpe (12 dic 2026).
+// La altura se anima con grid (0fr → 1fr), que no obliga a medir nada. Lo de
+// adentro solo existe mientras está abierto o cerrándose: las listas largas
+// (un día con 20 pedidos) no cuestan nada estando cerradas. `children` puede
+// ser una función, para no armar la lista si está cerrada.
+function Plegado({ abierto, children }) {
+  const [montado, setMontado] = useState(abierto);
+  const [visible, setVisible] = useState(abierto);
+  // Ya terminó de abrirse: deja que se salgan las listas flotantes de adentro.
+  const [quieto, setQuieto] = useState(abierto);
+  useEffect(() => {
+    setQuieto(false);
+    if (abierto) {
+      setMontado(true);
+      // Un cuadro después, para que el navegador vea el "cerrado" y anime.
+      const id = requestAnimationFrame(() => requestAnimationFrame(() => setVisible(true)));
+      return () => cancelAnimationFrame(id);
+    }
+    setVisible(false);
+    const t = setTimeout(() => setMontado(false), 320);
+    return () => clearTimeout(t);
+  }, [abierto]);
+  if (!montado) return null;
+  return (
+    <div className={"af-plegado" + (visible ? " abierto" : "") + (visible && quieto ? " quieto" : "")} onTransitionEnd={(e) => { if (e.target === e.currentTarget && abierto) setQuieto(true); }}>
+      <div className="af-plegado-dentro">{typeof children === "function" ? children() : children}</div>
     </div>
   );
 }
@@ -4569,13 +4605,14 @@ function AgendaView({ pedidos, config, onAbrir, onCambiarEstado, onEnviarAvisoWh
             </div>
           )}
           {entregadosFiltrados.length > 0 && (
-            <div className="grid grid-cols-2 gap-2 mt-3">
-              <StatPill label={diaEntregados ? "Vendido ese día" : "Vendido en el mes"} value={money(vendidoDiaEntregados)} />
-              <StatPill
-                label={diaEntregados ? "Cobrado ese día" : "Cobrado en el mes"}
-                value={money(cobradoDiaEntregados)}
-                warn={cobradoDiaEntregados < vendidoDiaEntregados}
-              />
+            // Una sola cifra (Carlos, 12 dic 2026): "vendido" y "cobrado"
+            // casi siempre eran lo mismo y se leía doble. Lo que falte por
+            // cobrar sale aparte, y solo si falta algo.
+            <div className={cn("grid gap-2 mt-3", vendidoDiaEntregados - cobradoDiaEntregados > 0.5 ? "grid-cols-2" : "grid-cols-1")}>
+              <StatPill label={diaEntregados ? "Cobrado ese día" : "Cobrado en el mes"} value={money(cobradoDiaEntregados)} />
+              {vendidoDiaEntregados - cobradoDiaEntregados > 0.5 && (
+                <StatPill label="Falta cobrar" value={money(vendidoDiaEntregados - cobradoDiaEntregados)} warn />
+              )}
             </div>
           )}
         </div>
@@ -8562,7 +8599,6 @@ function ReportesView({ pedirGasto = 0, pedidos, historico, onGuardarHistorico, 
   }, [pedidos, anio]);
 
   const delDia = pedidos.filter((p) => p.fecha === diaSel);
-  const vendidoDia = delDia.reduce((a, p) => a + p.total, 0);
   const porMetodo = { efectivo: 0, tarjeta: 0, transferencia: 0 };
   let porConfirmarDia = 0;
   delDia.forEach((p) => {
@@ -8925,7 +8961,7 @@ function ReportesView({ pedirGasto = 0, pedidos, historico, onGuardarHistorico, 
                     {grupo.utilidad > 0 && <span className="af-grupo-dato">{money(grupo.utilidad)}</span>}
                   </button>
 
-                  {seccionAbierta && grupo.lista.map((f) => {
+                  <Plegado abierto={seccionAbierta}>{() => grupo.lista.map((f) => {
               const v = veredictoMargen(f);
               return (
                 <Card key={f.clave} className="af-rent-card mb-3">
@@ -9209,7 +9245,7 @@ function ReportesView({ pedirGasto = 0, pedidos, historico, onGuardarHistorico, 
                   )}
                 </Card>
               );
-                  })}
+                  })}</Plegado>
                 </div>
               );
             })
@@ -9239,13 +9275,11 @@ function ReportesView({ pedirGasto = 0, pedidos, historico, onGuardarHistorico, 
                   <span className="af-kpi-inline-label">{delDia.length === 1 ? "Pedido" : "Pedidos"}</span>
                   <span className="af-kpi-inline-valor">{delDia.length}</span>
                 </div>
-                <div className="af-kpi-inline-item">
-                  <span className="af-kpi-inline-label">Vendido</span>
-                  <span className="af-kpi-inline-valor">{money(vendidoDia)}</span>
-                </div>
+                {/* Solo lo cobrado; lo que falte sale abajo, y solo si falta
+                    (antes Vendido + Cobrado + "Faltan…" decían lo mismo tres veces). */}
                 <div className="af-kpi-inline-item">
                   <span className="af-kpi-inline-label">Cobrado</span>
-                  <span className={"af-kpi-inline-valor" + (cobradoDia < vendidoDia ? " af-kpi-down" : "")}>{money(cobradoDia)}</span>
+                  <span className="af-kpi-inline-valor">{money(cobradoDia)}</span>
                 </div>
               </div>
 
@@ -12316,7 +12350,7 @@ function AjustesView({ seccion = "ajustes", config, onGuardarConfig, datosRespal
                       )}
                     </button>
 
-                    {grupoAbierto && g.items.map(({ ing, i }) => {
+                    <Plegado abierto={grupoAbierto}>{() => g.items.map(({ ing, i }) => {
               // `cambios` puede ser un objeto o una función que recibe el
               // ingrediente COMO ESTÁ AHORA. Lo segundo importa cuando se toca
               // la receta: escribir una cantidad y quitar otro renglón enseguida
@@ -12541,7 +12575,7 @@ function AjustesView({ seccion = "ajustes", config, onGuardarConfig, datosRespal
                   {ing.stock <= ing.minimo && <div className="af-stock-alert">¡Hay que comprar más!</div>}
                 </div>
               );
-                    })}
+                    })}</Plegado>
                   </div>
                 );
               });
@@ -14517,9 +14551,13 @@ function NuevoPedidoView({ config, clientes, pedidos = [], form, setForm, onAddC
               </div>
             )}
 
-            <div className="af-pago-line"><span>Pagado</span><span>{money(pagadoNum)}</span></div>
-            {saldo > 0 && (
-              <div className="af-pago-line af-pago-saldo"><span>Saldo pendiente</span><span>{money(saldo)}</span></div>
+            {/* Sin pagos no se repite el total como "Pagado $0 / Saldo $total". */}
+            {pagadoNum > 0 && <div className="af-pago-line"><span>Pagado</span><span>{money(pagadoNum)}</span></div>}
+            {saldo > 0 && pagadoNum > 0 && (
+              <div className="af-pago-line af-pago-saldo"><span>Falta por pagar</span><span>{money(saldo)}</span></div>
+            )}
+            {saldo > 0 && !(pagadoNum > 0) && (
+              <div className="af-pago-line af-pago-saldo"><span>Sin pagos todavía</span><span /></div>
             )}
             {propinaNum > 0 && (
               <div className="af-pago-line af-pago-propina"><span><PartyPopper size={14} className="inline -mt-0.5 mr-1.5" />Propina</span><span>{money(propinaNum)}</span></div>
@@ -17620,7 +17658,8 @@ export default function App() {
           </>
         )}
 
-        <div className="af-content">
+        {/* key = pantalla: al cambiar de pantalla, la nueva entra suave. */}
+        <div className="af-content af-pantalla" key={view}>
           {view === "hoy" && <HoyView clientes={clientes} pedidosHoy={pedidosHoy} pedidos={pedidos} config={config} nombre={nombreUsuario} onAbrir={irAEditar} onMarcarDevuelta={marcarPaelleraDevuelta} onCambiarEstado={cambiarEstadoPedido} onEnviarAvisoWhatsApp={enviarAvisoWhatsApp} avisosPendientes={avisosPendientes} onNuevoPedido={() => goToNuevoPedido()} onNuevoPresupuesto={() => goToNuevoPresupuesto()} showToast={showToast} onConfirmarTransferencia={confirmarTransferencia} onTransferenciaNoLlego={transferenciaNoLlego} onSaldarPedido={setSaldarId} />}
           {view === "agenda" && <AgendaView pedidos={pedidos} config={config} onAbrir={irAEditar} onCambiarEstado={cambiarEstadoPedido} onEnviarAvisoWhatsApp={enviarAvisoWhatsApp} avisosPendientes={avisosPendientes} tab={agendaTab} onTab={setAgendaTab} diaEntregados={agendaDia} onDiaEntregados={setAgendaDia} />}
           {view === "buscar" && <BuscarView pedidos={pedidos} config={config} onAbrir={irAEditar} onCambiarEstado={cambiarEstadoPedido} onEnviarAvisoWhatsApp={enviarAvisoWhatsApp} avisosPendientes={avisosPendientes} />}
@@ -19647,6 +19686,38 @@ body:has(input:focus, textarea:focus) .af-fab { opacity: 0; pointer-events: none
 .af-modal-header { font-family: inherit; font-size: var(--text-lg); font-weight: 600; background: hsl(var(--popover)); }
 .af-modal-footer { background: hsl(var(--popover)); }
 @media (min-width: 700px) { .af-modal { border-radius: var(--radius-xl); } }
+/* Plegado: se despliega y se recoge suave (ver la función Plegado). */
+.af-plegado { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows 0.32s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.22s ease; }
+.af-plegado.abierto { grid-template-rows: 1fr; opacity: 1; }
+.af-plegado-dentro { min-height: 0; overflow: hidden; }
+.af-plegado.quieto > .af-plegado-dentro { overflow: visible; }
+/* Secciones (Seccion / Collapsible de Radix): Radix mide la altura y la deja en
+   --radix-collapsible-content-height; se anima de 0 a esa altura y de vuelta. */
+@keyframes af-colapsable-abrir { from { height: 0; opacity: 0; } to { height: var(--radix-collapsible-content-height); opacity: 1; } }
+@keyframes af-colapsable-cerrar { from { height: var(--radix-collapsible-content-height); opacity: 1; } to { height: 0; opacity: 0; } }
+.af-colapsable { overflow: hidden; }
+.af-colapsable[data-state=open] { animation: af-colapsable-abrir 0.32s cubic-bezier(0.32, 0.72, 0, 1); }
+.af-colapsable[data-state=closed] { animation: af-colapsable-cerrar 0.25s cubic-bezier(0.32, 0.72, 0, 1); }
+@media (prefers-reduced-motion: reduce) { .af-colapsable { animation: none !important; } }
+/* La flechita gira suave al abrir y cerrar. */
+.af-plegable-flecha, .af-mes-flecha { transition: transform 0.25s cubic-bezier(0.32, 0.72, 0, 1); }
+/* Cambiar de pantalla: la nueva aparece suave en vez de saltar. */
+/* Solo opacidad: un transform aquí haría que las barras fijas de adentro (la de Guardar del pedido) brincaran mientras dura. */
+@keyframes af-pantalla-in { from { opacity: 0; } to { opacity: 1; } }
+.af-pantalla { animation: af-pantalla-in 0.22s ease-out; }
+/* Ventanas que se van (copia que deja salidaSuave.js). */
+@keyframes af-alerta-out { from { opacity: 1; scale: 1; } to { opacity: 0; scale: 0.95; } }
+.af-modal-overlay.af-saliendo { animation: af-fondo-out 0.3s ease-in forwards !important; }
+.af-modal-overlay.af-saliendo > [role=dialog] { animation: af-alerta-out 0.2s ease-in forwards !important; }
+.af-saliendo[role=alertdialog] { animation: af-alerta-out 0.2s ease-in forwards !important; }
+.af-saliendo:not(.af-modal-overlay):not([role=alertdialog]) { animation: af-fondo-out 0.25s ease-in forwards !important; }
+@media (max-width: 699px) {
+  .af-modal-overlay.af-saliendo:not(.af-modal-overlay-center) > [role=dialog] { animation: af-hoja-out 0.3s cubic-bezier(0.32, 0.72, 0, 1) forwards !important; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .af-plegado, .af-plegable-flecha, .af-mes-flecha { transition: none; }
+  .af-pantalla { animation: none; }
+}
 /* Ventanas que entran y salen suave (12 dic 2026), con la misma curva que
    las hojas de las listas: en el celular suben desde abajo; en pantalla
    grande aparecen con un pequeño acercamiento. Solo se anima transform y
@@ -19663,7 +19734,7 @@ body:has(input:focus, textarea:focus) .af-fab { opacity: 0; pointer-events: none
 .af-modal-overlay[data-state=open] > [role=dialog] { animation: af-ventana-in 0.22s cubic-bezier(0.32, 0.72, 0, 1); }
 .af-modal-overlay[data-state=closed] > [role=dialog] { animation: af-ventana-out 0.18s ease-in forwards; }
 @media (max-width: 699px) {
-  .af-modal-overlay:not(.af-modal-overlay-center)[data-state=open] > [role=dialog] { animation: af-hoja-in 0.45s cubic-bezier(0.32, 0.72, 0, 1); }
+  .af-modal-overlay:not(.af-modal-overlay-center)[data-state=open] > [role=dialog] { animation: af-hoja-in 0.5s cubic-bezier(0.32, 0.72, 0, 1); will-change: transform; }
   .af-modal-overlay:not(.af-modal-overlay-center)[data-state=closed] > [role=dialog] { animation: af-hoja-out 0.28s cubic-bezier(0.32, 0.72, 0, 1) forwards; }
   .af-modal::before { content: ""; flex-shrink: 0; width: 40px; height: 5px; margin: 8px auto 0; border-radius: 999px; background: hsl(var(--muted-foreground) / 0.35); }
   .af-modal-header { touch-action: none; }

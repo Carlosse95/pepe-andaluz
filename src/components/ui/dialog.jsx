@@ -1,6 +1,7 @@
 import * as React from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { cn } from "@/lib/utils";
+import { useSalidaSuave } from "@/salidaSuave";
 
 // Ventana de shadcn/ui (Radix Dialog). Da gratis: cerrar con Escape o tocando
 // afuera, el foco atrapado adentro y la pantalla de atrás quieta.
@@ -74,10 +75,13 @@ function useArrastrarParaCerrar() {
 const DialogContent = React.forwardRef(
   ({ className, overlayClassName, titulo = "Ventana", children, onOpenAutoFocus, ...props }, ref) => {
     const { cerrarRef, handlers } = useArrastrarParaCerrar();
+    // Al cerrarse (aunque la pantalla la borre de golpe), se va suave.
+    const fondoRef = React.useRef(null);
+    useSalidaSuave(fondoRef);
     const juntar = (nombre) => (e) => { handlers[nombre](e); props[nombre]?.(e); };
     return (
       <DialogPrimitive.Portal container={typeof document !== "undefined" ? document.querySelector(".af-app") || undefined : undefined}>
-        <DialogPrimitive.Overlay className={cn("af-modal-overlay", overlayClassName)}>
+        <DialogPrimitive.Overlay ref={fondoRef} className={cn("af-modal-overlay", overlayClassName)}>
           <DialogPrimitive.Content
             ref={ref}
             className={className}

@@ -2,6 +2,7 @@ import * as React from "react"
 import * as AlertDialogPrimitive from "@radix-ui/react-alert-dialog"
 
 import { cn } from "@/lib/utils"
+import { useSalidaSuave, juntarRefs } from "@/salidaSuave"
 import { buttonVariants } from "@/components/ui/button"
 
 const AlertDialog = AlertDialogPrimitive.Root
@@ -25,11 +26,17 @@ const AlertDialogOverlay = React.forwardRef(({ className, ...props }, ref) => (
 ))
 AlertDialogOverlay.displayName = AlertDialogPrimitive.Overlay.displayName
 
-const AlertDialogContent = React.forwardRef(({ className, ...props }, ref) => (
+// Al cerrarse se va suave aunque la pantalla la borre de golpe (ver salidaSuave.js).
+const AlertDialogContent = React.forwardRef(({ className, ...props }, ref) => {
+  const fondoRef = React.useRef(null)
+  const ventanaRef = React.useRef(null)
+  useSalidaSuave(fondoRef)
+  useSalidaSuave(ventanaRef)
+  return (
   <AlertDialogPortal container={contenedorApp()}>
-    <AlertDialogOverlay />
+    <AlertDialogOverlay ref={fondoRef} />
     <AlertDialogPrimitive.Content
-      ref={ref}
+      ref={juntarRefs(ref, ventanaRef)}
       onOpenAutoFocus={(e) => e.preventDefault()}
       className={cn(
         "fixed left-[50%] top-[calc(var(--arriba-visible,0px)_+_var(--alto-visible,100dvh)/2)] z-50 grid max-h-[calc(var(--alto-visible,100dvh)_-_2rem)] overflow-y-auto w-[calc(100%-2rem)] max-w-sm translate-x-[-50%] translate-y-[-50%] gap-4 rounded-[2rem] bg-card p-6 text-card-foreground shadow-xl ring-1 ring-foreground/10 duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[state=closed]:slide-out-to-left-1/2 data-[state=closed]:slide-out-to-top-[48%] data-[state=open]:slide-in-from-left-1/2 data-[state=open]:slide-in-from-top-[48%]",
@@ -38,7 +45,8 @@ const AlertDialogContent = React.forwardRef(({ className, ...props }, ref) => (
       {...props}
     />
   </AlertDialogPortal>
-))
+  )
+})
 AlertDialogContent.displayName = AlertDialogPrimitive.Content.displayName
 
 const AlertDialogHeader = ({
