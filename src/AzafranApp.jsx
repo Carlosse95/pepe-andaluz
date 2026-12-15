@@ -2242,6 +2242,11 @@ const formDePedido = (pedido) => ({
   createdAt: pedido.createdAt,
   original: pedido,
 });
+// Días de descanso: no entran pedidos, ni en la app ni en la página (Carlos,
+// 15 dic 2026: el 1 de enero). Un pedido que ya estaba ese día se puede seguir
+// editando; lo que no se puede es meter uno nuevo o moverlo ahí.
+const esDiaDescanso = (fecha) => String(fecha || "").slice(5) === "01-01";
+const AVISO_DESCANSO = "El 1 de enero es día de descanso: no se aceptan pedidos. Elige otro día.";
 // Lo que el formulario le pone al pedido (sin total ni saldo, que se calculan).
 const camposDePedido = (form) => ({
   clienteId: form.clienteId,
@@ -16940,6 +16945,7 @@ export default function App() {
   const guardarPedidoForm = (opciones) => {
     if (!form.clienteId) { setError("Selecciona o crea un cliente para continuar."); return; }
     if (form.items.length === 0) { setError("Añade al menos una paella o un platillo."); return; }
+    if (esDiaDescanso(form.fecha) && (!form.pedidoId || form.original?.fecha !== form.fecha)) { setError(AVISO_DESCANSO); return; }
     if (form.entrega && !(form.ubicacion || "").trim() && !(form.direccion || "").trim()) { setError("Agrega la ubicación o una referencia para la entrega."); return; }
     if (pedidosSinLeer()) { setError("Todavía no se cargan los pedidos de la nube y no se puede guardar. No cierres esto: revisa tu internet e intenta otra vez en un momento."); return; }
     // Lo ya contestado viaja de una pregunta a la siguiente (y también si se
@@ -17270,6 +17276,7 @@ export default function App() {
   const convertirEnPedido = () => {
     if (!form.clienteId) { setError("Selecciona o crea un cliente para continuar."); return; }
     if (form.items.length === 0) { setError("Añade al menos una paella o un platillo."); return; }
+    if (esDiaDescanso(form.fecha)) { setError(AVISO_DESCANSO); return; }
     if (form.entrega && !form.ubicacion.trim() && !form.direccion.trim()) { setError("Agrega la ubicación o una referencia para la entrega."); return; }
 
     const total = totalDe(form);
