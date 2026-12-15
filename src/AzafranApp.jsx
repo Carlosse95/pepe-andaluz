@@ -3931,22 +3931,93 @@ function SaludoInicio({ nombre, saliendo }) {
 // Hoy (para lo de hoy) y en Agenda (para cada fecha de la lista).
 // soloContenido: dibuja nada más el desglose, sin su propio botón de plegar,
 // para poder meterlo dentro de un PanelPlegable y que todos se vean igual.
-function ProduccionDelDiaBox({ pedidosDelDia, config, abierto, onToggle, soloContenido }) {
-  const { paellasKg, platillos, ingredientesUso, sueltasPorPaella, enPaelleraPorPaella } = produccionDelDia(pedidosDelDia, config);
-  const conteoPaelleras = paellerasDelDia(pedidosDelDia, config.paelleras);
-  const hayProduccion =
-    Object.keys(paellasKg).length > 0 ||
-    Object.keys(platillos).length > 0 ||
-    Object.keys(sueltasPorPaella).length > 0 ||
-    Object.keys(conteoPaelleras).length > 0;
-  if (!hayProduccion) return null;
+// Desglose detallado de lo que hay que hacer un día (Carlos, 12 dic 2026,
+// pensando en el 24 y el 31): de cada paella, cuántas van de cada tamaño
+// ("15 de 1 kg", "10 de 2 kg"), porque cada tamaño va en su charola o
+// paellera; luego cuántas paelleras de cada medida se necesitan, y la
+// cantidad de cada platillo. El medio kilo se junta con su platillo y cuenta
+// 0.5 kg ("Bacalao Medio kilo" ×3 + "Bacalao" 5 kg = Bacalao 6.5 kg).
+const quitarMedioKilo = (n) => String(n || "").replace(/medio\s*kilo|1\/2\s*k(g|ilo)?|½/gi, "").replace(/\s+/g, " ").trim();
+const redondeo1 = (n) => Math.round(n * 10) / 10;
+const desgloseProduccion = (pedidosDelDia, config) => {
+  const { platillos, ingredientesUso } = produccionDelDia(pedidosDelDia, config);
+  const nombrePaella = (id, it) => (config.paellas || []).find((p) => p.id === id)?.nombre || it?.paellaNombre || "Paella";
 
-  const nombrePaella = (id) => (config.paellas || []).find((p) => p.id === id)?.nombre || "Paella";
-  const nombreExtra = (id) => (config.extras || []).find((e) => e.id === id)?.nombre || "Platillo";
-  const unidadExtra = (id) => {
-    const ex = (config.extras || []).find((e) => e.id === id);
-    return ex && ex.piezasPorUnidad > 0 ? "piezas" : (ex?.unidad || "unidad");
-  };
+  // paellaId -> { nombre, total, porKg: { kg -> cuántas } }
+  const porPaella = {};
+  pedidosDelDia.forEach((p) => (p.items || []).forEach((it) => {
+    if (it.tipo !== "paella" || !(it.kg > 0)) return;
+    const x = porPaella[it.paellaId] || (porPaella[it.paellaId] = { nombre: nombrePaella(it.paellaId, it), total: 0, porKg: {} });
+    x.total += it.kg;
+    x.porKg[it.kg] = (x.porKg[it.kg] || 0) + 1;
+  }));
+  const paellas = Object.values(porPaella)
+    .sort((a, b) => b.total - a.total)
+    .map((x) => ({
+      nombre: x.nombre,
+      total: fmtKg(x.total),
+      tamanos: Object.keys(x.porKg).map(Number).sort((a, b) => a - b).map((kg) => {
+        const n = x.porKg[kg];
+        return { nombre: `${n} ${n === 1 ? "paella" : "paellas"} de ${fmtKg(kg)}`, valor: fmtKg(n * kg) };
+      }),
+    }));
+
+  // Platillos juntados por nombre (sin "medio kilo").
+  const juntos = {};
+  Object.entries(platillos).forEach(([extraId, cant]) => {
+    const ex = (config.extras || []).find((e) => e.id === extraId);
+    if (!ex) return;
+    const medio = esMedioKilo(ex);
+    const nombre = medio ? quitarMedioKilo(ex.nombre) : ex.nombre;
+    const porKg = medio || String(ex.unidad || "").trim().toLowerCase() === "kg";
+    const unidad = porKg ? "kg" : ex.piezasPorUnidad > 0 ? "piezas" : (ex.unidad || "unidad");
+    const clave = nombre.toLowerCase() + "|" + unidad;
+    const j = juntos[clave] || (juntos[clave] = { nombre, cant: 0, unidad, medios: 0 });
+    j.cant += medio ? cant * 0.5 : cant;
+    if (medio) j.medios += cant;
+  });
+  const platillosLista = Object.values(juntos)
+    .sort((a, b) => a.nombre.localeCompare(b.nombre))
+    .map((j) => ({
+      nombre: j.nombre,
+      // "2 frasco" → "2 frascos" (solo unidades de una palabra, sin números).
+      valor: `${redondeo1(j.cant)} ${j.cant !== 1 && /^[a-záéíóúñ]+$/i.test(j.unidad) && !/s$/i.test(j.unidad) && j.unidad !== "kg" ? j.unidad + (/[aeiouáéíóú]$/i.test(j.unidad) ? "s" : "es") : j.unidad}`,
+      nota: j.medios > 0 ? `incluye ${j.medios} de medio kilo` : "",
+    }));
+
+  const conteoPaelleras = paellerasDelDia(pedidosDelDia, config.paelleras);
+  const paelleras = Object.entries(conteoPaelleras).map(([id, n]) => {
+    const t = (config.paelleras || []).find((x) => x.id === id);
+    return t ? { nombre: nombrePaellera(t), valor: `${n} ${n === 1 ? "paellera" : "paelleras"}`, orden: t.rangoMin || 0 } : null;
+  }).filter(Boolean).sort((a, b) => a.orden - b.orden);
+  const ingredientes = Object.entries(ingredientesUso).map(([ingId, cant]) => {
+    const ing = (config.ingredientes || []).find((i) => i.id === ingId);
+    if (!ing) return null;
+    const info = UNIDAD_INFO[ing.usoUnidad] || { label: ing.usoUnidad, familia: "" };
+    return { nombre: ing.nombre, valor: `${info.familia === "piezas" ? Math.round(cant) : redondeo1(cant)} ${info.label}` };
+  }).filter(Boolean);
+
+  return { paellas, platillos: platillosLista, paelleras, ingredientes };
+};
+
+function RenglonProduccion({ nombre, valor, nota, fuerte }) {
+  return (
+    <div className={"af-produccion-row" + (fuerte ? " af-produccion-total" : "")}>
+      <span className="af-produccion-nombre">{nombre}{nota && <span className="af-produccion-nota-inline"> · {nota}</span>}</span>
+      <span className="af-produccion-puntos" />
+      <span className="af-produccion-valor">{valor}</span>
+    </div>
+  );
+}
+
+// Lo que hay que cocinar/preparar para un día. Se usa igual en Hoy (para lo
+// de hoy) y en Agenda (para cada fecha de la lista).
+// soloContenido: dibuja nada más el desglose, sin su propio botón de plegar,
+// para poder meterlo dentro de un PanelPlegable y que todos se vean igual.
+function ProduccionDelDiaBox({ pedidosDelDia, config, abierto, onToggle, soloContenido }) {
+  const d = desgloseProduccion(pedidosDelDia, config);
+  if (d.paellas.length === 0 && d.platillos.length === 0 && d.paelleras.length === 0) return null;
+  const renglones = (lista) => lista.map((r) => <RenglonProduccion key={r.nombre + r.valor} {...r} />);
 
   return (
     <div className={soloContenido ? "" : "mb-3"}>
@@ -3957,79 +4028,30 @@ function ProduccionDelDiaBox({ pedidosDelDia, config, abierto, onToggle, soloCon
       )}
       {(soloContenido || abierto) && (
         <div className="af-produccion-box">
-          {/* Cada paella se parte en cómo se cocina, y ninguna cifra incluye a
-              la otra: se pueden leer de corrido sin sumar ni restar nada.
-              Cuando todo el día de esa paella va de un solo modo, se enseña un
-              renglón pelón, sin etiqueta, que es lo normal. */}
-          {Object.keys(paellasKg).map((paellaId) => {
-            const enPaellera = enPaelleraPorPaella[paellaId] || 0;
-            const suelta = sueltasPorPaella[paellaId] || 0;
-            const deLosDos = enPaellera > 0 && suelta > 0;
-            return (
-              <React.Fragment key={paellaId}>
-                {enPaellera > 0 && (
-                  <div className="af-produccion-row">
-                    <span className="af-produccion-nombre">
-                      {nombrePaella(paellaId)}{deLosDos ? " · en paellera" : ""}
-                    </span>
-                    <span className="af-produccion-puntos" />
-                    <span className="af-produccion-valor">{fmtKg(enPaellera)}</span>
-                  </div>
-                )}
-                {suelta > 0 && (
-                  <div className="af-produccion-row">
-                    <span className="af-produccion-nombre">{nombrePaella(paellaId)} · suelta</span>
-                    <span className="af-produccion-puntos" />
-                    <span className="af-produccion-valor">{fmtKg(suelta)}</span>
-                  </div>
-                )}
-              </React.Fragment>
-            );
-          })}
-          {Object.keys(sueltasPorPaella).length > 0 && (
-            <div className="af-produccion-nota">
-              «Suelta» es la que va de {PAELLA_SUELTA_MAX_KG} kg o menos: no cabe en ninguna paellera.
-            </div>
-          )}
-          {Object.entries(platillos).map(([extraId, cant]) => (
-            <div key={extraId} className="af-produccion-row">
-              <span className="af-produccion-nombre">{nombreExtra(extraId)}</span>
-              <span className="af-produccion-puntos" />
-              <span className="af-produccion-valor">{Math.round(cant * 10) / 10} {unidadExtra(extraId)}</span>
+          {/* Cada paella con su total y, debajo, cuántas van de cada tamaño. */}
+          {d.paellas.map((x) => (
+            <div key={x.nombre} className="af-produccion-paella">
+              <RenglonProduccion nombre={x.nombre} valor={x.total} fuerte />
+              {renglones(x.tamanos)}
             </div>
           ))}
-          {Object.keys(conteoPaelleras).length > 0 && (
+
+          {d.paelleras.length > 0 && (
             <>
-              <div className="af-produccion-subtitle">Paelleras necesarias</div>
-              {Object.entries(conteoPaelleras).map(([paelleraId, n]) => {
-                const t = (config.paelleras || []).find((x) => x.id === paelleraId);
-                if (!t) return null;
-                return (
-                  <div key={paelleraId} className="af-produccion-row">
-                    <span className="af-produccion-nombre">{nombrePaellera(t)}</span>
-                    <span className="af-produccion-puntos" />
-                    <span className="af-produccion-valor">{n} {n === 1 ? "paellera" : "paelleras"}</span>
-                  </div>
-                );
-              })}
+              <div className="af-produccion-subtitle">Paelleras que necesitas</div>
+              {renglones(d.paelleras)}
             </>
           )}
-          {Object.keys(ingredientesUso).length > 0 && (
+          {d.platillos.length > 0 && (
+            <>
+              <div className="af-produccion-subtitle">Platillos</div>
+              {renglones(d.platillos)}
+            </>
+          )}
+          {d.ingredientes.length > 0 && (
             <>
               <div className="af-produccion-subtitle">Ingredientes a preparar</div>
-              {Object.entries(ingredientesUso).map(([ingId, cant]) => {
-                const ing = (config.ingredientes || []).find((i) => i.id === ingId);
-                if (!ing) return null;
-                const info = UNIDAD_INFO[ing.usoUnidad] || { label: ing.usoUnidad, familia: "" };
-                const valor = info.familia === "piezas" ? Math.round(cant) : Math.round(cant * 10) / 10;
-                return (
-                  <div key={ingId} className="af-produccion-row">
-                    <span className="af-produccion-nombre">{ing.nombre}</span>
-                    <span className="af-produccion-puntos" />
-                    <span className="af-produccion-valor">{valor} {info.label}</span>
-                  </div>
-                );
-              })}
+              {renglones(d.ingredientes)}
             </>
           )}
         </div>
@@ -4094,9 +4116,6 @@ function HoyView({ clientes, pedidosHoy, pedidos, config, nombre, onAbrir, onMar
     .filter((x) => x.saldo > 0)
     .sort((a, b) => (a.pedido.fecha < b.pedido.fecha ? -1 : 1));
   const totalSinPagar = entregadosSinPagar.reduce((a, x) => a + x.saldo, 0);
-  // Filtro por estado: se maneja aquí (y no en Agenda) porque estos son los
-  // pedidos que se están trabajando hoy.
-  const [estadoFiltro, setEstadoFiltro] = useState("todos");
 
   const total = pedidosHoy.reduce((a, p) => a + p.total, 0);
   // Solo lo que falta cobrar de HOY (lo de otros días se ve en Agenda).
@@ -4105,8 +4124,7 @@ function HoyView({ clientes, pedidosHoy, pedidos, config, nombre, onAbrir, onMar
   // En "Hoy" solo se trabaja lo que falta: los entregados se guardan colapsados.
   const activosHoy = pedidosHoy.filter((p) => (p.estado || "pendiente") !== "entregado");
   const entregadosHoy = pedidosHoy.filter((p) => (p.estado || "pendiente") === "entregado");
-  const activosFiltrados =
-    estadoFiltro === "todos" ? activosHoy : activosHoy.filter((p) => (p.estado || "pendiente") === estadoFiltro);
+  const activosFiltrados = activosHoy;
 
   // Lo de mañana, para verlo desde hoy: da tiempo de comprar lo que falte y
   // de recordarle al cliente. Antes había que ir a buscarlo a la Agenda.
@@ -4165,33 +4183,12 @@ function HoyView({ clientes, pedidosHoy, pedidos, config, nombre, onAbrir, onMar
 
       <div className="af-section-title mt-4">Por hacer hoy</div>
 
-      {activosHoy.length > 0 && (
-        <div className="af-category-pills mb-3">
-          <Toggle variant="pastilla" pressed={estadoFiltro === "todos"} onClick={() => setEstadoFiltro("todos")}>
-            Todos
-          </Toggle>
-          {ESTADOS_PEDIDO.filter((e) => e.id !== "entregado").map((e) => (
-            <Toggle
-              key={e.id}
-              variant="pastilla" pressed={estadoFiltro === e.id}
-              onClick={() => setEstadoFiltro(e.id)}
-            >
-              {e.label}
-            </Toggle>
-          ))}
-        </div>
-      )}
-
+      {/* La barra Todos / Pendiente / En preparación / Avisar se quitó (Carlos,
+          12 dic 2026: "nunca la usamos"). Se ven todos los de hoy. */}
       {activosFiltrados.length === 0 ? (
         <EmptyState
           icon={<ChefHat size={28} />}
-          title={
-            activosHoy.length > 0
-              ? `Nada en "${ESTADO_LABEL[estadoFiltro]}"`
-              : entregadosHoy.length > 0
-              ? "¡Todo lo de hoy está entregado!"
-              : "Todavía no hay pedidos hoy"
-          }
+          title={entregadosHoy.length > 0 ? "¡Todo lo de hoy está entregado!" : "Todavía no hay pedidos hoy"}
         />
       ) : (
         <div className="af-card-grid">
@@ -18197,6 +18194,12 @@ html { touch-action: manipulation; }
 .af-produccion-box { background: var(--olive-soft); border-radius: var(--radius-md); padding: 12px 16px; margin-top: 8px; }
 .af-produccion-row { display: flex; align-items: baseline; gap: 8px; padding: 4px 0; font-size: var(--text-sm); color: var(--ink); }
 .af-produccion-nota { font-size: var(--text-xs); color: var(--ink-soft); font-style: italic; padding: 4px 0 2px; }
+.af-produccion-nota-inline { font-size: var(--text-xs); color: var(--ink-soft); font-weight: 400; }
+.af-produccion-total { font-weight: 700; border-top: 1px solid rgba(91,112,82,0.25); margin-top: 4px; padding-top: 8px; }
+.af-produccion-total .af-produccion-nombre, .af-produccion-total .af-produccion-valor { font-weight: 700; }
+.af-produccion-paella + .af-produccion-paella { margin-top: 8px; }
+.af-produccion-paella .af-produccion-total { border-top: 0; margin-top: 0; padding-top: 4px; }
+.af-produccion-paella .af-produccion-row:not(.af-produccion-total) { padding-left: 12px; }
 .af-produccion-nombre { flex-shrink: 0; }
 .af-produccion-puntos { flex: 1 1 auto; min-width: 12px; border-bottom: 1.5px dotted var(--ink-soft); opacity: 0.45; margin-bottom: 4px; }
 .af-produccion-valor { flex-shrink: 0; font-weight: 700; font-family: var(--fuente-titulos); color: var(--olive); }
