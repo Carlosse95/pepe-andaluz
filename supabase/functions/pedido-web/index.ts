@@ -154,6 +154,8 @@ Deno.serve(async (req) => {
   const ubicacion = aDomicilio ? texto(d.ubicacion, 1000) : "";
   const notasCliente = texto(d.notas, 1000);
   const hoy = hoyMerida();
+  // El 24 y el 31 de diciembre no hay servicio a domicilio (17 dic 2026, igual que en la página).
+  const sinDomicilio = (dia: string) => ["12-24", "12-31"].includes(dia.slice(5));
   const falta =
     nombre.split(" ").filter((x) => x.length > 1).length < 2 ? "Escribe tu nombre completo." :
     !telefonoBien ? (lada === "52" || lada === "1" ? "Revisa tu WhatsApp: deben ser 10 dígitos. Si es de otro país, elige su lada." : "Revisa tu WhatsApp: el número no está completo.") :
@@ -166,6 +168,7 @@ Deno.serve(async (req) => {
     // El 24 y el 31 de diciembre, hasta las 2:00 p. m. (igual que en la página).
     ["12-24", "12-31"].includes(fecha.slice(5)) && hora > "14:00" ? `El ${Number(fecha.slice(8))} de diciembre entregamos hasta las 2:00 p. m.: elige una hora más temprano.` :
     fecha === hoy && aMinutos(hora) < aMinutos(horaMerida()) + MINUTOS_PREPARAR - TOLERANCIA ? "Necesitamos al menos 45 minutos para prepararlo: elige una hora más tarde u otro día." :
+    aDomicilio && sinDomicilio(fecha) ? "Ese día no tenemos servicio a domicilio: elige «Paso a recogerlo» u otro día." :
     aDomicilio && direccion.length < 10 ? "Escribe la dirección completa de entrega." :
     aDomicilio && ubicacion && !/^https?:\/\//i.test(ubicacion) && !/^-?\d{1,2}\.\d+,\s*-?\d{1,3}\.\d+$/.test(ubicacion) ? "Revisa la ubicación." : "";
   if (falta) return responder({ error: falta }, 400);

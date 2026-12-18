@@ -43,7 +43,7 @@ import { Input as InputS } from "@/components/ui/input-shadcn";
 import { Label as LabelS } from "@/components/ui/label-shadcn";
 import { NativeSelect as NativeSelectS, NativeSelectOption } from "@/components/ui/native-select-shadcn";
 import {
-  CirclePlus, UtensilsCrossed, Package, History, BellRing, BellOff, Globe, Search, CalendarDays, Users, Settings, MapPin, Phone, CircleX, CircleArrowLeft, House, Truck, Store, ChefHat, CircleCheck, CircleMinus, Trash, ClipboardPaste, TrendingUp, CircleChevronLeft, CircleChevronRight, FileText, Download, CircleArrowRight, PackageSearch, MessageCircle, Copy, Wallet, Upload, TriangleAlert, TrendingDown, Receipt, StickyNote, SquarePen, Camera, Bell, CircleChevronUp, CircleChevronDown, ChevronDown, ArrowRight, BadgePercent, Gift, Check, ArrowUpDown, Banknote, CreditCard, Landmark, PartyPopper, Clock, X, Plus, LoaderCircle, ShoppingBasket, Zap, SlidersHorizontal, HeartHandshake, Star,
+  CirclePlus, UtensilsCrossed, Package, History, BellRing, BellOff, Globe, Search, CalendarDays, Users, Settings, MapPin, Phone, CircleX, CircleArrowLeft, House, Truck, Store, ChefHat, CircleCheck, CircleMinus, Trash, ClipboardPaste, TrendingUp, CircleChevronLeft, CircleChevronRight, FileText, Download, CircleArrowRight, PackageSearch, MessageCircle, Copy, Wallet, Upload, TriangleAlert, TrendingDown, Receipt, StickyNote, SquarePen, Camera, Bell, CircleChevronUp, CircleChevronDown, ChevronDown, ArrowRight, BadgePercent, Gift, Check, ArrowUpDown, Banknote, CreditCard, Landmark, PartyPopper, Clock, X, Expand, Plus, LoaderCircle, ShoppingBasket, Zap, SlidersHorizontal, HeartHandshake, Star,
 } from "lucide-react";
 import { ResponsiveContainer, BarChart, Bar, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Cell, PieChart, Pie, Sector, Label as EtiquetaPie } from "recharts";
 import {
@@ -3939,6 +3939,13 @@ function SaludoInicio({ nombre, saliendo }) {
 // 0.5 kg ("Bacalao Medio kilo" ×3 + "Bacalao" 5 kg = Bacalao 6.5 kg).
 const quitarMedioKilo = (n) => String(n || "").replace(/medio\s*kilo|1\/2\s*k(g|ilo)?|½/gi, "").replace(/\s+/g, " ").trim();
 const redondeo1 = (n) => Math.round(n * 10) / 10;
+// Una paella (o platillo) "con cambios" es la que trae extras o una nota:
+// esas hay que hacerlas distinto, así que en el desglose se dice cuál es y
+// de quién (Carlos, 15 dic 2026: "hay que pensar en todas las posibilidades").
+const tieneCambios = (it) => (it.extras || []).some((e) => (e.cantidad || 0) > 0) || !!String(it.nota || "").trim();
+const textoExtras = (it) => (it.extras || []).filter((e) => (e.cantidad || 0) > 0)
+  .map((e) => `${String(e.nombre || "Extra").trim()}${e.cantidad > 1 ? " ×" + e.cantidad : ""}`).join(", ");
+const notaDelPedido = (p) => String(p.notas || "").split("\n").filter((l) => !/^\s*🌐/.test(l)).join("\n").trim();
 const desgloseProduccion = (pedidosDelDia, config) => {
   const { platillos, ingredientesUso } = produccionDelDia(pedidosDelDia, config);
   const nombrePaella = (id, it) => (config.paellas || []).find((p) => p.id === id)?.nombre || it?.paellaNombre || "Paella";
@@ -3947,9 +3954,10 @@ const desgloseProduccion = (pedidosDelDia, config) => {
   const porPaella = {};
   pedidosDelDia.forEach((p) => (p.items || []).forEach((it) => {
     if (it.tipo !== "paella" || !(it.kg > 0)) return;
-    const x = porPaella[it.paellaId] || (porPaella[it.paellaId] = { nombre: nombrePaella(it.paellaId, it), total: 0, porKg: {} });
+    const x = porPaella[it.paellaId] || (porPaella[it.paellaId] = { nombre: nombrePaella(it.paellaId, it), total: 0, porKg: {}, conCambios: {} });
     x.total += it.kg;
     x.porKg[it.kg] = (x.porKg[it.kg] || 0) + 1;
+    if (tieneCambios(it) || notaDelPedido(p)) x.conCambios[it.kg] = (x.conCambios[it.kg] || 0) + 1;
   }));
   const paellas = Object.values(porPaella)
     .sort((a, b) => b.total - a.total)
@@ -3958,7 +3966,11 @@ const desgloseProduccion = (pedidosDelDia, config) => {
       total: fmtKg(x.total),
       tamanos: Object.keys(x.porKg).map(Number).sort((a, b) => a - b).map((kg) => {
         const n = x.porKg[kg];
-        return { nombre: `${n} ${n === 1 ? "paella" : "paellas"} de ${fmtKg(kg)}`, valor: fmtKg(n * kg) };
+        // "De 5 kg ...... 3 paellas": el tamaño a la izquierda y cuántas hay
+        // que hacer a la derecha. Las chicas se marcan como sueltas.
+        const c = x.conCambios[kg] || 0;
+        const notas = [kg <= PAELLA_SUELTA_MAX_KG ? "suelta" : "", c ? (n === 1 ? "con cambios" : `${c} con cambios`) : ""].filter(Boolean).join(" · ");
+        return { nombre: `De ${fmtKg(kg)}`, valor: `${n} ${n === 1 ? "paella" : "paellas"}`, nota: notas, aviso: c > 0 };
       }),
     }));
 
@@ -3985,10 +3997,21 @@ const desgloseProduccion = (pedidosDelDia, config) => {
       nota: j.medios > 0 ? `incluye ${j.medios} de medio kilo` : "",
     }));
 
+  // Las de PAELLA_SUELTA_MAX_KG o menos no llevan paellera propia: se cocinan
+  // juntas en la paellera grande. Cuánto va de cada paella (sin total: Carlos
+  // no lo quiere, mezcla tipos distintos).
+  const sueltasKg = {};
+  pedidosDelDia.forEach((p) => (p.items || []).forEach((it) => {
+    if (it.tipo === "paella" && it.kg > 0 && it.kg <= PAELLA_SUELTA_MAX_KG) sueltasKg[it.paellaId] = (sueltasKg[it.paellaId] || 0) + it.kg;
+  }));
+  const sueltas = Object.entries(sueltasKg).map(([id, kg]) => ({ nombre: nombrePaella(id), kg }))
+    .sort((a, b) => b.kg - a.kg).map((x) => ({ nombre: x.nombre, valor: fmtKg(x.kg) }));
+
   const conteoPaelleras = paellerasDelDia(pedidosDelDia, config.paelleras);
   const paelleras = Object.entries(conteoPaelleras).map(([id, n]) => {
     const t = (config.paelleras || []).find((x) => x.id === id);
-    return t ? { nombre: nombrePaellera(t), valor: `${n} ${n === 1 ? "paellera" : "paelleras"}`, orden: t.rangoMin || 0 } : null;
+    // Si la paellera sirve para varios tamaños se dice cuáles ("para 5 a 7 kg").
+    return t ? { nombre: nombrePaellera(t), valor: `${n}`, nota: t.rangoMax > t.rangoMin ? `para ${t.rangoMin} a ${t.rangoMax} kg` : "", orden: t.rangoMin || 0 } : null;
   }).filter(Boolean).sort((a, b) => a.orden - b.orden);
   const ingredientes = Object.entries(ingredientesUso).map(([ingId, cant]) => {
     const ing = (config.ingredientes || []).find((i) => i.id === ingId);
@@ -3997,13 +4020,43 @@ const desgloseProduccion = (pedidosDelDia, config) => {
     return { nombre: ing.nombre, valor: `${info.familia === "piezas" ? Math.round(cant) : redondeo1(cant)} ${info.label}` };
   }).filter(Boolean);
 
-  return { paellas, platillos: platillosLista, paelleras, ingredientes };
+  const totalPaellas = Object.values(porPaella).reduce((s, x) => s + x.total, 0);
+
+  // Cada paella o platillo con extras o nota, con de quién es y a qué hora.
+  const cambios = [];
+  const extrasTotal = {}; // nombre del extra -> cantidad
+  [...pedidosDelDia].sort((a, b) => String(a.hora || "").localeCompare(String(b.hora || ""))).forEach((p) => {
+  // La nota general del pedido también cuenta ("Sin chícharos"), quitando
+  // la línea automática de los pedidos de la página.
+  const notaPedido = notaDelPedido(p);
+  if (notaPedido) {
+    const queLleva = (p.items || []).map((it) => it.tipo === "paella" ? `${nombrePaella(it.paellaId, it)} ${fmtKg(it.kg)}` : `${it.nombre || ""}${it.cantidad > 1 ? " ×" + it.cantidad : ""}`).filter(Boolean).join(", ");
+    cambios.push({ titulo: queLleva || "Pedido", extras: "", nota: notaPedido, quien: [p.clienteNombre, fmtHora12(p.hora)].filter(Boolean).join(" · ") });
+  }
+  (p.items || []).forEach((it) => {
+    if (!tieneCambios(it)) return;
+    const esPaella = it.tipo === "paella";
+    (it.extras || []).forEach((e) => {
+      if (!(e.cantidad > 0)) return;
+      const n = String(e.nombre || "Extra").trim();
+      extrasTotal[n] = (extrasTotal[n] || 0) + e.cantidad;
+    });
+    cambios.push({
+      titulo: esPaella ? `${nombrePaella(it.paellaId, it)} ${fmtKg(it.kg)}${it.kg <= PAELLA_SUELTA_MAX_KG ? " · suelta" : ""}` : `${it.nombre || "Platillo"}${it.cantidad > 1 ? " ×" + it.cantidad : ""}`,
+      extras: textoExtras(it),
+      nota: String(it.nota || "").trim(),
+      quien: [p.clienteNombre, fmtHora12(p.hora)].filter(Boolean).join(" · "),
+    });
+  });
+  });
+  const extras = Object.entries(extrasTotal).sort((a, b) => a[0].localeCompare(b[0])).map(([nombre, n]) => ({ nombre, valor: `${n}` }));
+  return { totalPaellas: totalPaellas > 0 ? fmtKg(totalPaellas) : "", paellas, cambios, extras, platillos: platillosLista, paelleras, ingredientes, sueltas };
 };
 
-function RenglonProduccion({ nombre, valor, nota, fuerte }) {
+function RenglonProduccion({ nombre, valor, nota, fuerte, aviso }) {
   return (
     <div className={"af-produccion-row" + (fuerte ? " af-produccion-total" : "")}>
-      <span className="af-produccion-nombre">{nombre}{nota && <span className="af-produccion-nota-inline"> · {nota}</span>}</span>
+      <span className="af-produccion-nombre">{nombre}{nota && <span className={"af-produccion-nota-inline" + (aviso ? " af-produccion-aviso" : "")}> · {nota}</span>}</span>
       <span className="af-produccion-puntos" />
       <span className="af-produccion-valor">{valor}</span>
     </div>
@@ -4015,9 +4068,12 @@ function RenglonProduccion({ nombre, valor, nota, fuerte }) {
 // soloContenido: dibuja nada más el desglose, sin su propio botón de plegar,
 // para poder meterlo dentro de un PanelPlegable y que todos se vean igual.
 function ProduccionDelDiaBox({ pedidosDelDia, config, abierto, onToggle, soloContenido }) {
+  // "Ver en grande": el mismo desglose en una ventana que ocupa toda la
+  // pantalla, para los días fuertes (24 y 31) en que la cajita no alcanza.
+  const [grande, setGrande] = useState(false);
   const d = desgloseProduccion(pedidosDelDia, config);
   if (d.paellas.length === 0 && d.platillos.length === 0 && d.paelleras.length === 0) return null;
-  const renglones = (lista) => lista.map((r) => <RenglonProduccion key={r.nombre + r.valor} {...r} />);
+  const contenido = <ProduccionDesglose d={d} />;
 
   return (
     <div className={soloContenido ? "" : "mb-3"}>
@@ -4027,8 +4083,32 @@ function ProduccionDelDiaBox({ pedidosDelDia, config, abierto, onToggle, soloCon
         </button>
       )}
       {(soloContenido || abierto) && (
+        <Button variant="outline" size="sm" className="af-produccion-grande-btn" onClick={() => setGrande(true)}>
+          <Expand size={14} /> Ver en grande
+        </Button>
+      )}
+      {grande && (
+        <Dialog open onOpenChange={(a) => { if (!a) setGrande(false); }}>
+          <DialogContent className="af-produccion-modal" overlayClassName="af-modal-overlay-center">
+            <div className="af-produccion-modal-cabeza">
+              <div className="af-produccion-modal-titulo"><ChefHat size={18} /> Producción del día</div>
+              <button className="af-produccion-modal-x" aria-label="Cerrar" onClick={() => setGrande(false)}><X size={18} /></button>
+            </div>
+            <div className="af-produccion-modal-cuerpo">{contenido}</div>
+          </DialogContent>
+        </Dialog>
+      )}
+      {(soloContenido || abierto) && contenido}
+    </div>
+  );
+}
+
+function ProduccionDesglose({ d }) {
+  const renglones = (lista) => lista.map((r) => <RenglonProduccion key={r.nombre + r.valor} {...r} />);
+  return (
         <div className="af-produccion-box">
           {/* Cada paella con su total y, debajo, cuántas van de cada tamaño. */}
+          {d.paellas.length > 0 && <div className="af-produccion-subtitle">Paellas · {d.totalPaellas} en total</div>}
           {d.paellas.map((x) => (
             <div key={x.nombre} className="af-produccion-paella">
               <RenglonProduccion nombre={x.nombre} valor={x.total} fuerte />
@@ -4036,6 +4116,31 @@ function ProduccionDelDiaBox({ pedidosDelDia, config, abierto, onToggle, soloCon
             </div>
           ))}
 
+          {d.cambios.length > 0 && (
+            <>
+              <div className="af-produccion-subtitle">Con cambios · revisar</div>
+              {d.cambios.map((c, i) => (
+                <div key={i} className="af-produccion-cambio">
+                  <div className="af-produccion-cambio-titulo">{c.titulo}</div>
+                  {c.extras && <div className="af-produccion-cambio-linea">+ {c.extras}</div>}
+                  {c.nota && <div className="af-produccion-cambio-linea"><StickyNote size={12} className="inline mr-1" />{c.nota}</div>}
+                  {c.quien && <div className="af-produccion-cambio-quien">{c.quien}</div>}
+                </div>
+              ))}
+            </>
+          )}
+          {d.extras.length > 0 && (
+            <>
+              <div className="af-produccion-subtitle">Extras para las paellas</div>
+              {renglones(d.extras)}
+            </>
+          )}
+          {d.sueltas.length > 0 && (
+            <>
+              <div className="af-produccion-subtitle">Sueltas en la paellera grande</div>
+              {renglones(d.sueltas)}
+            </>
+          )}
           {d.paelleras.length > 0 && (
             <>
               <div className="af-produccion-subtitle">Paelleras que necesitas</div>
@@ -4055,8 +4160,6 @@ function ProduccionDelDiaBox({ pedidosDelDia, config, abierto, onToggle, soloCon
             </>
           )}
         </div>
-      )}
-    </div>
   );
 }
 
@@ -7319,9 +7422,475 @@ function ADondeSeFue({ gastos }) {
   );
 }
 
+// ---------- Reportes · Ventas (propuesta 17 dic 2026) ----------
+// Carlos: "está muy revuelta, déjala en 2 pestañas". Ideas de los ejemplos
+// que mandó: números grandes arriba, una gráfica con el valor escrito en cada
+// barra, "transacciones recientes" y "pendientes" como en las apps de banco.
+//
+// Dos números distintos, cada uno con su regla (revisado con 10 agentes):
+//  - VENTAS: lo cobrado de los pedidos de esos días (por día de ENTREGA). Es
+//    lo único que se puede comparar contra el año pasado, porque entonces la
+//    app no apuntaba cuándo entraba cada pago.
+//  - ENTRÓ A CAJA: cada pago el día en que se registró (`registradoEn`). Aquí
+//    sí salen los anticipos de pedidos que vienen. Antes Comparar los ponía
+//    en el día de entrega y por eso se veía "desfasado".
+// Nunca se compara uno contra el otro: daba % falsos (▲94% en vez de ▲39%).
+const diaMerida = (ms) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Merida", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(ms));
+const horaMerida = (ms) => new Intl.DateTimeFormat("es-MX", { timeZone: "America/Merida", hour: "numeric", minute: "2-digit" }).format(new Date(ms));
+// Desde aquí la app apunta cuándo se creó cada pedido de verdad (antes de
+// esto `createdAt` es el día en que se importó la libreta).
+const DESDE_FIRMAS = "2026-10-10";
+// Día en que entró un pago. NO se usa `abono.fecha`: 66 pagos viejos de enero
+// la traen con el día en que se capturaron (agosto) y enero salía en $17 mil.
+// El anticipo sin firma (10 casos) se toma del día en que se apuntó el pedido.
+const diaDelPago = (a, p) => {
+  if (a.registradoEn) return diaMerida(a.registradoEn);
+  if (p.createdAt) {
+    const creado = diaMerida(p.createdAt);
+    if (creado >= DESDE_FIRMAS && creado <= (p.fecha || creado)) return creado;
+  }
+  return p.fecha;
+};
+const cobrosDePedidos = (pedidos) => {
+  const out = [];
+  pedidos.forEach((p) => {
+    if (p.estado === "cancelado" || !p.fecha) return;
+    let enLista = 0;
+    (p.abonos || []).forEach((a, i) => {
+      const monto = parseFloat(a.monto) || 0;
+      enLista += monto;
+      if (a.porConfirmar || !monto) return;
+      out.push({ id: `${p.id}:${a.id ?? i}`, fecha: diaDelPago(a, p), ts: a.registradoEn || 0, monto, metodo: a.metodo || "", pedido: p });
+    });
+    const resto = (parseFloat(p.pagado) || 0) - enLista;
+    if (resto > 0.5) out.push({ id: `${p.id}:resto`, fecha: p.fecha, ts: 0, monto: resto, metodo: "", pedido: p });
+  });
+  return out;
+};
+const milesCorto = (v, sinSigno) => {
+  const s = sinSigno ? "" : "$";
+  if (v >= 1000000) return `${s}${Math.round(v / 100000) / 10}M`;
+  if (v >= 1000) return `${s}${Math.round(v / 1000)}k`;
+  return `${s}${Math.round(v)}`;
+};
+const pesos = (n) => money(Math.round(n || 0)).replace(/\.00$/, "");
+const ICONO_METODO = { efectivo: Banknote, tarjeta: CreditCard, transferencia: Landmark };
+const NOMBRE_METODO = { efectivo: "Efectivo", tarjeta: "Tarjeta", transferencia: "Transferencia" };
+const primerNombre = (p) => (p.clienteNombre || "").trim().split(/\s+/)[0] || "";
+const fechaLarga = (iso) => { const [a, m, d] = partesISO(iso); return new Date(a, m - 1, d).toLocaleDateString("es-MX", { weekday: "long", day: "numeric", month: "long" }); };
+
+// Recordatorios por WhatsApp desde "Te deben" (Carlos, 17 dic 2026). Cortos y
+// con la cuenta para transferir, para que el cliente no tenga que preguntarla.
+const lineasCuenta = (pago) => (pago && String(pago.clabe || "").trim() ? ["", ...bloqueDatosBancarios(pago)] : []);
+const mensajeRecordarPago = (p, saldo, pago) => [
+  `¡Hola ${primerNombre(p)}! Le saludamos de Pepe Andaluz 🥘`,
+  "",
+  `Le escribimos para recordarle que quedó pendiente el pago de su pedido ${fmtFolio(p.folio, "#")} del ${fechaLarga(p.fecha)}.`,
+  "",
+  `Total: ${money(p.total)}`,
+  ...(cobradoDePedido(p) > 0 ? [`Pagado: ${money(cobradoDePedido(p))}`] : []),
+  `Queda pendiente: *${money(saldo)}*`,
+  ...lineasCuenta(pago),
+  "",
+  "¡Muchas gracias!",
+].join("\n").replace("pedido  del", "pedido del");
+const mensajePedirAnticipo = (p, pago) => [
+  `¡Hola ${primerNombre(p)}! Le saludamos de Pepe Andaluz 🥘`,
+  "",
+  `Para dejar apartado su pedido ${fmtFolio(p.folio, "#")} del ${fechaLarga(p.fecha)} nos falta su anticipo.`,
+  "",
+  `Total del pedido: ${money(p.total)}`,
+  ...lineasCuenta(pago),
+  "",
+  "¡Muchas gracias!",
+].join("\n").replace("pedido  del", "pedido del");
+
+function BotonRecordar({ telefono, texto, children }) {
+  if (!String(telefono || "").trim()) return <span className="text-xs text-muted-foreground">sin teléfono</span>;
+  return (
+    <button className={cn(badgeVariants({ variant: "plain" }), "af-chip-wa-mini af-chip-toque inline-flex")} onClick={() => abrirWhatsApp(telefono, texto)}>
+      <MessageCircle size={12} /> {children}
+    </button>
+  );
+}
+
+function FechaChip({ iso, tono }) {
+  const [, m, d] = partesISO(iso);
+  return <span className={cn("af-vr-fecha", tono && `af-vr-fecha-${tono}`)}><b>{d}</b>{MESES[m - 1].slice(0, 3).toLowerCase()}</span>;
+}
+
+function VentasResumenView({ pedidos, historico, config }) {
+  const hoy = todayISO();
+  const [periodo, setPeriodo] = useState("semana");
+  const [ancla, setAncla] = useState(hoy);
+  const [cuantosPagos, setCuantosPagos] = useState(6);
+  const vivos = useMemo(() => pedidos.filter((p) => p.estado !== "cancelado" && p.fecha), [pedidos]);
+  const cobros = useMemo(() => cobrosDePedidos(vivos), [vivos]);
+  const sumar = (lista, llave, valor) => { const m = new Map(); lista.forEach((x) => m.set(x[llave], (m.get(x[llave]) || 0) + valor(x))); return m; };
+  const caja = useMemo(() => sumar(cobros, "fecha", (c) => c.monto), [cobros]);
+  const venta = useMemo(() => sumar(vivos, "fecha", (p) => cobradoDePedido(p)), [vivos]);
+  const enRango = (m, a, b) => { let s = 0; for (const [f, v] of m) if (f >= a && f <= b) s += v; return s; };
+  const libreta = (mm) => Number(historico?.[mm]) || 0;
+  const finMes = (mm) => `${mm}-${String(diasDelMes(`${mm}-01`)).padStart(2, "0")}`;
+  // Un mes completo: la app, o la libreta si la app lo tiene a medias (enero
+  // de 2026 empezó a mitad de mes).
+  const ventaMes = (mm, hasta) => {
+    const h = hasta && hasta < finMes(mm) ? hasta : finMes(mm);
+    const app = enRango(venta, `${mm}-01`, h);
+    return h === finMes(mm) && h < hoy ? Math.max(app, libreta(mm)) : app;
+  };
+  const ventaRango = (a, b) => {
+    if (periodo === "dia" || periodo === "semana") return enRango(venta, a, b);
+    let s = 0;
+    for (let mm = a.slice(0, 7); mm <= b.slice(0, 7); mm = moverMes(`${mm}-01`, 1).slice(0, 7)) s += ventaMes(mm, b);
+    return s;
+  };
+  // Mismo día de la semana del año pasado para día/semana; mismo día del
+  // mes para mes/año (el 29 de febrero se va al 28).
+  const atras = (iso) => {
+    if (periodo === "dia" || periodo === "semana") return moverFechaISO(iso, -364);
+    const [a, m, d] = partesISO(iso);
+    const mm = `${a - 1}-${String(m).padStart(2, "0")}`;
+    return `${mm}-${String(Math.min(d, diasDelMes(`${mm}-01`))).padStart(2, "0")}`;
+  };
+
+  const anio = Number(ancla.slice(0, 4));
+  const inicio = periodo === "anio" ? `${anio}-01-01` : inicioDe(periodo, ancla);
+  const fin = periodo === "anio" ? `${anio}-12-31` : diasDePeriodo(periodo, inicio).slice(-1)[0];
+  const anioFin = Number(fin.slice(0, 4));
+  const enCurso = hoy >= inicio && hoy <= fin;
+  const corte = enCurso ? hoy : fin;
+  const vendido = ventaRango(inicio, corte);
+  const antes = ventaRango(atras(inicio), atras(corte));
+  const entro = enRango(caja, inicio, corte);
+  const delPeriodo = vivos.filter((p) => p.fecha >= inicio && p.fecha <= corte);
+  const kg = vivos.filter((p) => p.fecha >= inicio && p.fecha <= fin).reduce((s, p) => s + (p.items || []).reduce((t, it) => t + (it.tipo === "paella" ? parseFloat(it.kg) || 0 : 0), 0), 0);
+  const apartados = enCurso ? vivos.filter((p) => p.fecha > hoy && p.fecha <= fin) : [];
+  const apartado = apartados.reduce((s, p) => s + (parseFloat(p.total) || 0), 0);
+  // Carlos (17 dic): los pagos, lo que deben y los anticipos NO cambian con
+  // Día/Semana/Mes/Año; eso solo mueve las ventas de arriba.
+  const pagos = cobros.filter((c) => c.fecha <= hoy).sort((a, b) => (b.fecha + String(b.ts).padStart(15, "0")).localeCompare(a.fecha + String(a.ts).padStart(15, "0")));
+  const pagosPorDia = pagos.reduce((m, c) => m.set(c.fecha, (m.get(c.fecha) || 0) + 1), new Map());
+
+  // "Te deben": no depende del periodo; una deuda de octubre sigue siendo
+  // deuda aunque se esté viendo diciembre (mismo criterio que Hoy).
+  const saldoDe2 = (p) => Math.max((parseFloat(p.total) || 0) - cobradoDePedido(p), 0);
+  const porFecha = (a, b) => (a.fecha + (a.hora || "")).localeCompare(b.fecha + (b.hora || ""));
+  const deben = vivos.filter((p) => (p.estado === "entregado" || p.fecha < hoy) && saldoDe2(p) > 0.5 && !sumaPorConfirmar(p.abonos)).sort(porFecha);
+  const totalDeben = deben.reduce((s, p) => s + saldoDe2(p), 0);
+  const sinAnticipo = vivos.filter((p) => p.fecha >= hoy && p.estado !== "entregado" && (parseFloat(p.total) || 0) > 0 && (parseFloat(p.pagado) || 0) <= 0).sort(porFecha);
+  const porConfirmar = vivos.filter((p) => sumaPorConfirmar(p.abonos) > 0).sort(porFecha);
+  const [verDeben, setVerDeben] = useState(false);
+  const [verAnticipo, setVerAnticipo] = useState(false);
+  const enDosDias = moverFechaISO(hoy, 2);
+
+  // Pepe (17 dic 2026) pidió de vuelta la gráfica de línea del mes, contando
+  // TODOS los pedidos, pagados o no, y cuánto de eso ya está pagado.
+  const pedidosPeriodo = vivos.filter((p) => p.fecha >= inicio && p.fecha <= fin);
+  const totalPedidos = pedidosPeriodo.reduce((s, p) => s + (parseFloat(p.total) || 0), 0);
+  const pagadoPedidos = pedidosPeriodo.reduce((s, p) => s + Math.min(cobradoDePedido(p), parseFloat(p.total) || 0), 0);
+  const faltaPedidos = Math.max(totalPedidos - pagadoPedidos, 0);
+  const anteriorCompleto = (() => {
+    if (periodo === "anio") { let t = 0; for (let m = 1; m <= 12; m++) t += ventaMes(`${anio - 1}-${String(m).padStart(2, "0")}`); return t; }
+    if (periodo === "mes") return ventaMes(atras(inicio).slice(0, 7));
+    return enRango(venta, atras(inicio), atras(fin));
+  })();
+  // La misma gráfica de línea acumulada en los cuatro periodos (Carlos,
+  // 17 dic): Día por hora de entrega, Semana por día, Mes por día, Año por mes.
+  const tot = (p) => parseFloat(p.total) || 0;
+  const pag = (p) => Math.min(cobradoDePedido(p), tot(p));
+  const horaDe = (p) => Math.min(Math.max(parseInt(String(p.hora || "12").slice(0, 2), 10) || 12, 8), 22);
+  let cubetas = [];
+  if (periodo === "dia") {
+    const ant = atras(inicio);
+    const hoyP = vivos.filter((p) => p.fecha === inicio), antP = vivos.filter((p) => p.fecha === ant);
+    const horas = [...new Set([...hoyP, ...antP].map(horaDe))].sort((a, b) => a - b);
+    cubetas = horas.map((h) => ({ x: `${h > 12 ? h - 12 : h}${h >= 12 ? "pm" : "am"}`, etiqueta: `A las ${h > 12 ? h - 12 : h} ${h >= 12 ? "pm" : "am"}`, mios: hoyP.filter((p) => horaDe(p) === h), antes: antP.filter((p) => horaDe(p) === h).reduce((s, p) => s + cobradoDePedido(p), 0) }));
+  } else if (periodo === "semana" || periodo === "mes") {
+    cubetas = diasDePeriodo(periodo, inicio).map((f, i) => {
+      const fa = periodo === "semana" ? atras(f) : (() => { const mm = atras(inicio).slice(0, 7); return i < diasDelMes(`${mm}-01`) ? `${mm}-${String(i + 1).padStart(2, "0")}` : null; })();
+      return { x: periodo === "semana" ? DIAS_CORTOS[i] : i + 1, etiqueta: periodo === "semana" ? fechaLarga(f) : `${i + 1} de ${MESES[Number(inicio.slice(5, 7)) - 1].toLowerCase()}`, mios: vivos.filter((p) => p.fecha === f), antes: fa ? enRango(venta, fa, fa) : null };
+    });
+  } else {
+    cubetas = MESES.map((m, i) => {
+      const mm = `${anio}-${String(i + 1).padStart(2, "0")}`;
+      return { x: m.slice(0, 3), etiqueta: m, mios: vivos.filter((p) => p.fecha.startsWith(mm)), antes: ventaMes(`${anio - 1}-${String(i + 1).padStart(2, "0")}`) };
+    });
+  }
+  let linea = [];
+  { let t = 0, c = 0, a = 0;
+    linea = cubetas.map((k) => {
+      t += k.mios.reduce((s, p) => s + tot(p), 0);
+      c += k.mios.reduce((s, p) => s + pag(p), 0);
+      if (k.antes != null) a += k.antes;
+      return { x: k.x, etiqueta: k.etiqueta, total: Math.round(t), pagado: Math.round(c), antes: k.antes == null ? null : Math.round(a) };
+    });
+  }
+  const nombrePeriodo = { dia: "del día", semana: "de la semana", mes: "del mes", anio: "del año" }[periodo];
+
+  // Barras: semana = por día; mes = por semana; año = por mes.
+  let barras = [];
+  if (periodo === "semana") barras = DIAS_CORTOS.map((d, i) => {
+    const f = moverFechaISO(inicio, i);
+    const futuro = f > hoy;
+    const esta = futuro ? vivos.filter((p) => p.fecha === f).reduce((s, p) => s + (parseFloat(p.total) || 0), 0) : enRango(venta, f, f);
+    return { x: d, esta, antes: enRango(venta, atras(f), atras(f)), hoy: f === hoy, futuro };
+  });
+  if (periodo === "mes") {
+    const dias = diasDePeriodo("mes", inicio);
+    for (let i = 0; i < dias.length; i += 7) {
+      const a = dias[i], b = dias[Math.min(i + 6, dias.length - 1)];
+      const futuro = a > hoy;
+      const esta = futuro ? vivos.filter((p) => p.fecha >= a && p.fecha <= b).reduce((s, p) => s + (parseFloat(p.total) || 0), 0) : enRango(venta, a, b < hoy ? b : hoy);
+      barras.push({ x: `${Number(a.slice(8))}–${Number(b.slice(8))}`, esta, antes: enRango(venta, atras(a), atras(b)), hoy: hoy >= a && hoy <= b, futuro });
+    }
+  }
+  if (periodo === "anio") barras = MESES.map((m, i) => {
+    const mm = `${anio}-${String(i + 1).padStart(2, "0")}`, ma = `${anio - 1}-${String(i + 1).padStart(2, "0")}`;
+    const futuro = `${mm}-01` > hoy;
+    return { x: m.slice(0, 3), esta: futuro ? 0 : ventaMes(mm, hoy), antes: ventaMes(ma), hoy: hoy.slice(0, 7) === mm, futuro };
+  });
+  const tope = Math.max(1, ...barras.map((b) => Math.max(b.esta || 0, b.antes || 0)));
+  const corto = periodo === "anio";
+
+  const nombreMes = MESES[Number(inicio.slice(5, 7)) - 1];
+  const titulo = periodo === "dia" ? (() => { const t = fmtDateHuman(inicio); return t.charAt(0).toUpperCase() + t.slice(1); })()
+    : periodo === "semana" ? `${fechaCorta(inicio)} – ${fechaCorta(fin)} ${anioFin}`
+    : periodo === "mes" ? `${nombreMes} ${anio}` : String(anio);
+  const cambiar = (p) => { setPeriodo(p); setAncla(hoy); };
+  const mover = (n) => { setAncla(periodo === "anio" ? `${anio + n}-01-01` : moverPeriodo(periodo, inicio, n)); };
+  const diferencia = vendido - antes;
+  const pct = antes ? Math.round((diferencia / antes) * 100) : null;
+  const queAntes = periodo === "anio" ? String(anio - 1) : periodo === "mes" ? `${nombreMes.toLowerCase()} ${anio - 1}` : periodo === "semana" ? "la misma semana del año pasado" : "el mismo día del año pasado";
+  const nombreVentas = { dia: periodo === "dia" && inicio === hoy ? "Ventas de hoy" : "Ventas del día", semana: "Ventas de la semana", mes: "Ventas del mes", anio: "Ventas del año" }[periodo];
+
+  return (
+    <div className="af-vr">
+      <Tabs value={periodo} onValueChange={cambiar} className="mb-3">
+        <TabsList className="flex w-full">
+          <TabsTrigger value="dia">Día</TabsTrigger>
+          <TabsTrigger value="semana">Semana</TabsTrigger>
+          <TabsTrigger value="mes">Mes</TabsTrigger>
+          <TabsTrigger value="anio">Año</TabsTrigger>
+        </TabsList>
+      </Tabs>
+      <div className="mb-3 flex items-center justify-between">
+        <Button variant="ghost" size="icon" aria-label="Anterior" onClick={() => mover(-1)}><CircleChevronLeft size={24} /></Button>
+        <div className="text-center">
+          <div className="font-semibold text-foreground">{titulo}</div>
+          {enCurso && periodo !== "dia" && <div className="text-sm text-muted-foreground">va hasta hoy</div>}
+        </div>
+        <Button variant="ghost" size="icon" aria-label="Siguiente" disabled={fin >= hoy} onClick={() => mover(1)}><CircleChevronRight size={24} /></Button>
+      </div>
+
+      {/* Carlos (17 dic): "Ventas del mes" contra "lo que dejaron los
+          pedidos" confundía. Arriba va lo que se entiende solo: todos los
+          pedidos, cuánto ya está pagado y cuánto lleva contra el año pasado. */}
+      <Card className="mb-4 p-4">
+        <div className="flex items-baseline justify-between gap-2 text-sm text-muted-foreground">
+          <span>{{ dia: periodo === "dia" && inicio === hoy ? "Pedidos de hoy" : "Pedidos del día", semana: "Pedidos de la semana", mes: "Pedidos del mes", anio: "Pedidos del año" }[periodo]}, pagados o no</span>
+          <span className="af-vr-para">{pedidosPeriodo.length} {pedidosPeriodo.length === 1 ? "pedido" : "pedidos"}</span>
+        </div>
+        <div className="af-vr-grande">{pesos(totalPedidos)}</div>
+        <div className="af-vr-progreso"><span style={{ width: `${totalPedidos ? Math.round((pagadoPedidos / totalPedidos) * 100) : 0}%` }} /></div>
+        <div className="grid grid-cols-2 gap-2">
+          <div className="af-vr-dato">
+            <span className="flex items-center gap-1 text-sm text-muted-foreground"><span className="af-vr-punto" style={{ background: "hsl(var(--exito))" }} /> Ya pagado</span>
+            <span className="af-vr-mediano">{pesos(pagadoPedidos)}</span>
+          </div>
+          <div className="af-vr-dato">
+            <span className="flex items-center gap-1 text-sm text-muted-foreground"><span className="af-vr-punto" style={{ background: "hsl(var(--secondary))" }} /> Falta cobrar</span>
+            <span className="af-vr-mediano">{pesos(faltaPedidos)}</span>
+          </div>
+        </div>
+        {periodo !== "dia" && anteriorCompleto > 0 && (
+          <div className="af-vr-meta">
+            {periodo === "mes" ? `${nombreMes} ${anio - 1}` : periodo === "anio" ? `Todo ${anio - 1}` : "Esa semana del año pasado"} completo: <b>{pesos(anteriorCompleto)}</b>
+            {totalPedidos > 0 && <> · vas en <b>{Math.round((totalPedidos / anteriorCompleto) * 100)}%</b></>}
+          </div>
+        )}
+      </Card>
+      {/* Carlos (17 dic): "Entró a caja" y "Ya apartado" confundían. Lo
+          apartado ya sale en "Así va tu mes"; aquí queda solo lo que te
+          pagaron, dicho con palabras de todos los días. */}
+
+      {/* Una sola tarjeta (Carlos, 17 dic): el total de TODOS los pedidos,
+          pagados o no, cuánto ya está pagado, y la gráfica. En Mes va la línea
+          acumulada que Pepe pedía de vuelta; en Semana y Año, las barras. */}
+      {linea.length > 0 && (
+      <Card className="mb-4 p-4">
+        <div className="mb-2 font-semibold text-foreground">{{ dia: "Así va tu día", semana: "Así va tu semana", mes: "Así va tu mes", anio: "Así va tu año" }[periodo]}</div>
+        {linea.length > 0 && (
+          <>
+            <div className="mb-2 mt-4 flex flex-wrap gap-4 text-sm text-muted-foreground">
+              <span className="flex items-center gap-1"><span className="af-vr-raya" style={{ background: COLOR_WINE }} /> Pedidos {anio}</span>
+              <span className="flex items-center gap-1"><span className="af-vr-raya" style={{ background: "hsl(var(--exito))" }} /> Ya pagado</span>
+              <span className="flex items-center gap-1"><span className="af-vr-raya" style={{ background: "hsl(var(--azafran))" }} /> {periodo === "dia" ? `Mismo día ${anio - 1}` : anio - 1}</span>
+            </div>
+            <ResponsiveContainer width="100%" height={220}>
+              <LineChart data={linea} margin={{ top: 8, right: 8, left: -12, bottom: 0 }}>
+                <CartesianGrid vertical={false} stroke={COLOR_LINE_CHART} />
+                <XAxis dataKey="x" tickLine={false} axisLine={false} fontSize={12} interval={periodo === "mes" ? 4 : periodo === "anio" ? 1 : 0} />
+                <YAxis tickLine={false} axisLine={false} fontSize={12} tickFormatter={miles} />
+                <Tooltip formatter={(v, n) => [pesos(v), n === "total" ? `Pedidos ${anio}` : n === "pagado" ? "Ya pagado" : String(anio - 1)]} labelFormatter={(_, p) => `Hasta ${periodo === "dia" ? "las" : periodo === "anio" ? "" : "el"} ${p?.[0]?.payload?.etiqueta || ""}`.replace("las A las", "las")} contentStyle={chartTooltipStyle} />
+                <Line type="monotone" dataKey="antes" stroke="hsl(var(--azafran))" strokeWidth={3} dot={false} />
+                <Line type="monotone" dataKey="pagado" stroke="hsl(var(--exito))" strokeWidth={3} dot={false} />
+                <Line type="monotone" dataKey="total" stroke={COLOR_WINE} strokeWidth={3} dot={false} />
+              </LineChart>
+            </ResponsiveContainer>
+          </>
+        )}
+      </Card>
+      )}
+
+      <div className="af-vr-seccion">Cobros</div>
+      {/* Primero lo que entró (Carlos). Agrupado por día, como en el banco,
+          para que cada renglón solo lleve hora y forma de pago. */}
+      <Card className="mb-4 p-4">
+        <div className="mb-2 flex items-baseline justify-between gap-2">
+          <div className="font-semibold text-foreground">Últimos pagos</div>
+          
+        </div>
+        {pagos.length === 0 && <div className="py-2 text-sm text-muted-foreground">Todavía no hay pagos.</div>}
+        {pagos.slice(0, cuantosPagos).map((c, i, lista) => {
+          const Ico = ICONO_METODO[c.metodo] || Wallet;
+          const nuevoDia = i === 0 || lista[i - 1].fecha !== c.fecha;
+          return (
+            <React.Fragment key={c.id}>
+              {nuevoDia && <div className="af-vr-dia flex justify-between"><span>{c.fecha === hoy ? "Hoy" : c.fecha === moverFechaISO(hoy, -1) ? "Ayer" : (() => { const t = fechaLarga(c.fecha); return t.charAt(0).toUpperCase() + t.slice(1); })()}</span><span>{pagosPorDia.get(c.fecha)} {pagosPorDia.get(c.fecha) === 1 ? "pago" : "pagos"}</span></div>}
+              <div className="af-vr-fila">
+                <span className="af-vr-ico"><Ico size={18} /></span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-medium text-foreground">{c.pedido.clienteNombre || "Sin nombre"}</span>
+                  <span className="block text-sm text-muted-foreground">{[c.ts ? horaMerida(c.ts) : "", NOMBRE_METODO[c.metodo] || ""].filter(Boolean).join(" · ") || "Pago"}</span>
+                </span>
+                <span className="flex flex-col items-end gap-1">
+                  <span className="af-vr-monto">+{pesos(c.monto)}</span>
+                  {c.pedido.fecha !== c.fecha && <span className="af-vr-para">para el {fechaCorta(c.pedido.fecha)}</span>}
+                </span>
+              </div>
+            </React.Fragment>
+          );
+        })}
+        <div className="mt-2 flex gap-4">
+          {pagos.length > cuantosPagos && <Button variant="link" size="auto" onClick={() => setCuantosPagos(cuantosPagos + 20)}>Ver más pagos</Button>}
+          {cuantosPagos > 6 && <Button variant="link" size="auto" onClick={() => setCuantosPagos(6)}>Ver menos</Button>}
+        </div>
+      </Card>
+
+      <Card className="mb-4 p-4">
+        <div className="mb-1 flex items-baseline justify-between gap-2">
+          <div className="font-semibold text-foreground">Te deben</div>
+          <div className="font-semibold text-foreground">{pesos(totalDeben)}</div>
+        </div>
+        {deben.length === 0 && <div className="py-2 text-sm text-muted-foreground">Nadie te debe de pedidos ya entregados. 🎉</div>}
+        {(verDeben ? deben : deben.slice(0, 5)).map((p) => (
+          <div key={p.id} className="af-vr-fila">
+            <FechaChip iso={p.fecha} tono="alerta" />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate font-medium text-foreground">{p.clienteNombre || "Sin nombre"}</span>
+              <span className="block text-sm text-muted-foreground">{p.folio ? `#${p.folio} · ` : ""}{cobradoDePedido(p) > 0 ? `dejó ${pesos(cobradoDePedido(p))}` : "sin pago"}</span>
+            </span>
+            <span className="flex flex-col items-end gap-1">
+              <span className="af-vr-monto">{pesos(saldoDe2(p))}</span>
+              <BotonRecordar telefono={p.clienteTelefono} texto={mensajeRecordarPago(p, saldoDe2(p), config?.pago)}>Recordar</BotonRecordar>
+            </span>
+          </div>
+        ))}
+        {deben.length > 5 && <Button variant="link" size="auto" className="mt-2" onClick={() => setVerDeben(!verDeben)}>{verDeben ? "Ver menos" : `Ver los ${deben.length}`}</Button>}
+
+      </Card>
+      {sinAnticipo.length > 0 && (
+        <Card className="mb-4 p-4">
+            <div className="mb-1 flex items-baseline justify-between gap-2">
+              <div className="font-semibold text-foreground">Falta anticipo</div>
+              <div className="text-sm text-muted-foreground">{sinAnticipo.length} {sinAnticipo.length === 1 ? "pedido" : "pedidos"}</div>
+            </div>
+            {(verAnticipo ? sinAnticipo : sinAnticipo.slice(0, 5)).map((p) => (
+              <div key={p.id} className="af-vr-fila">
+                <FechaChip iso={p.fecha} tono={p.fecha <= enDosDias ? "pronto" : ""} />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-medium text-foreground">{p.clienteNombre || "Sin nombre"}</span>
+                  <span className="block text-sm text-muted-foreground">{p.folio ? `#${p.folio} · ` : ""}{pesos(p.total)}</span>
+                </span>
+                <BotonRecordar telefono={p.clienteTelefono} texto={mensajePedirAnticipo(p, config?.pago)}>Pedir anticipo</BotonRecordar>
+              </div>
+            ))}
+            {sinAnticipo.length > 5 && <Button variant="link" size="auto" className="mt-2" onClick={() => setVerAnticipo(!verAnticipo)}>{verAnticipo ? "Ver menos" : `Ver los ${sinAnticipo.length}`}</Button>}
+        </Card>
+      )}
+      {porConfirmar.length > 0 && (
+        <Card className="mb-4 p-4">
+
+            <div className="mb-1 font-semibold text-foreground">Transferencias por confirmar</div>
+            {porConfirmar.map((p) => (
+              <div key={p.id} className="af-vr-fila">
+                <FechaChip iso={p.fecha} />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-medium text-foreground">{p.clienteNombre || "Sin nombre"}</span>
+                  <span className="block text-sm text-muted-foreground">Revisa el banco y confírmala en Hoy</span>
+                </span>
+                <span className="af-vr-monto af-vr-monto-normal">{pesos(sumaPorConfirmar(p.abonos))}</span>
+              </div>
+            ))}
+        </Card>
+      )}
+
+    </div>
+  );
+}
+
+// Logos de las tiendas en la lista de gastos (Carlos, 17 dic 2026). Se piden
+// al servicio de íconos de Google por el dominio de la tienda; si no carga o
+// la tienda no está en la lista, se queda el ícono de siempre.
+const DOMINIO_TIENDA = {
+  chedraui: "chedraui.com.mx", ishop: "ishopmixup.com", aki: "superaki.mx", oxxo: "oxxo.com",
+  sams: "sams.com.mx", costco: "costco.com.mx", pemex: "pemex.com", rappi: "rappi.com.mx",
+  homedepot: "homedepot.com.mx", telcel: "telcel.com", walmart: "walmart.com", bodegaaurrera: "bodegaaurrera.com.mx",
+  farmaciadelahorro: "fahorro.com", farmaciasguadalajara: "farmaciasguadalajara.com", anthropic: "anthropic.com",
+  megacable: "megacable.com.mx", soriana: "soriana.com", cfe: "cfe.mx", sat: "sat.gob.mx", amazon: "amazon.com.mx",
+  mercadolibre: "mercadolibre.com.mx", liverpool: "liverpool.com.mx", totalplay: "totalplay.com.mx", izzi: "izzi.mx",
+  telmex: "telmex.com", uber: "uber.com", didi: "didiglobal.com", apple: "apple.com", google: "google.com",
+  netflix: "netflix.com", spotify: "spotify.com", openai: "openai.com", cloudflare: "cloudflare.com",
+  superama: "walmart.com.mx", cityclub: "cityclub.com.mx", heb: "heb.com.mx", office: "officedepot.com.mx",
+  officedepot: "officedepot.com.mx", officemax: "officemax.com.mx", coppel: "coppel.com", elektra: "elektra.mx",
+  starbucks: "starbucks.com.mx", sanborns: "sanborns.com.mx", benavides: "benavides.com.mx",
+};
+const dominioTienda = (tienda) => {
+  const n = String(tienda || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/^(the|la|el)\s+/, "").replace(/[^a-z0-9]/g, "");
+  if (!n) return "";
+  if (DOMINIO_TIENDA[n]) return DOMINIO_TIENDA[n];
+  // Por palabras: "Super Aki" → aki, "Farmacias del Ahorro" → farmaciadelahorro;
+  // nunca "Samsung" → sams ni "Applebee's" → apple.
+  const palabras = String(tienda).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").split(/[^a-z0-9']+/).map((w) => w.replace(/'/g, "")).filter(Boolean);
+  for (let i = 0; i < palabras.length; i++) for (let j = palabras.length; j > i; j--) {
+    const pegado = palabras.slice(i, j).join("");
+    if (DOMINIO_TIENDA[pegado]) return DOMINIO_TIENDA[pegado];
+    if (DOMINIO_TIENDA[pegado.replace(/s(?=del|$)/, "")]) return DOMINIO_TIENDA[pegado.replace(/s(?=del|$)/, "")];
+  }
+  return "";
+};
+function LogoTienda({ tienda, children }) {
+  const dominio = dominioTienda(tienda);
+  return dominio ? <LogoDominio key={dominio} dominio={dominio}>{children}</LogoDominio> : children;
+}
+function LogoDominio({ dominio, children }) {
+  const [estado, setEstado] = useState("cargando");
+  if (estado === "fallo") return children;
+  return (
+    <span className={cn("af-gasto-logo-caja", estado === "listo" && "af-gasto-logo-listo")}>
+      {estado !== "listo" && children}
+      <img className="af-gasto-logo" src={`https://www.google.com/s2/favicons?domain=${dominio}&sz=128`} alt="" loading="lazy" referrerPolicy="no-referrer"
+        style={estado === "listo" ? undefined : { display: "none" }}
+        onError={() => setEstado("fallo")} onLoad={(e) => setEstado(e.currentTarget.naturalWidth < 32 ? "fallo" : "listo")} />
+    </span>
+  );
+}
+
+let pedirGastoAtendido = 0;
 function ReportesView({ pedirGasto = 0, pedidos, historico, onGuardarHistorico, clientes, gastos, onGuardarGastos, perfil, config, onGuardarConfig, showToast }) {
   const esAdmin = !perfil || perfil.rol === "admin";
-  const [tab, setTab] = useState("comparar");
+  const [tab, setTab] = useState("resumen");
   const [anio, setAnio] = useState(new Date().getFullYear());
   const [mesComparar, setMesComparar] = useState(new Date().getMonth());
   const [diaSel, setDiaSel] = useState(todayISO());
@@ -7376,8 +7945,12 @@ function ReportesView({ pedirGasto = 0, pedidos, historico, onGuardarHistorico, 
   // Desde el botón flotante "+ Nuevo gasto": a Finanzas, con el formulario
   // abierto y a la vista.
   const formGastoRef = useRef(null);
+  // Reportes se desmonta al salir y `pedirGasto` se queda arriba de 0: sin
+  // esto, cada vez que entraban a Reportes caían en Dinero con el formulario
+  // abierto. Se atiende cada toque una sola vez.
   useEffect(() => {
-    if (!pedirGasto) return;
+    if (!pedirGasto || pedirGasto <= pedirGastoAtendido) return;
+    pedirGastoAtendido = pedirGasto;
     setTab("finanzas");
     setAbrirGasto(true);
     setTimeout(() => formGastoRef.current?.scrollIntoView({ block: "start", behavior: "smooth" }), 150);
@@ -8827,12 +9400,22 @@ function ReportesView({ pedirGasto = 0, pedidos, historico, onGuardarHistorico, 
   return (
     <div>
       <div className="af-subtabs mb-4">
-        <Toggle variant="segmento" className="flex-auto px-2 text-xs sm:text-sm" pressed={tab === "comparar"} onClick={() => setTab("comparar")}>Comparar</Toggle>
-        <Toggle variant="segmento" className="flex-auto px-2 text-xs sm:text-sm" pressed={tab === "ventas"} onClick={() => setTab("ventas")}>Ventas</Toggle>
-        <Toggle variant="segmento" className="flex-auto px-2 text-xs sm:text-sm" pressed={tab === "rentabilidad"} onClick={() => setTab("rentabilidad")}>Rentabilidad</Toggle>
-        <Toggle variant="segmento" className="flex-auto px-2 text-xs sm:text-sm" pressed={tab === "finanzas"} onClick={() => setTab("finanzas")}>Finanzas</Toggle>
+        <Toggle variant="segmento" className="flex-auto px-2 text-xs sm:text-sm" pressed={tab === "resumen"} onClick={() => setTab("resumen")}>Ventas</Toggle>
+        <Toggle variant="segmento" className="flex-auto px-2 text-xs sm:text-sm" pressed={tab === "finanzas"} onClick={() => setTab("finanzas")}>Dinero</Toggle>
       </div>
 
+      {tab === "resumen" && (
+        <>
+          <VentasResumenView pedidos={pedidos} historico={historico} config={config} />
+          <Button variant="link" size="auto" className="mb-3" onClick={() => setTab("ventas")}>Ver reportes de antes (libreta, mejores clientes) →</Button>
+        </>
+      )}
+      {tab === "finanzas" && (
+        <Button variant="link" size="auto" className="mb-3" onClick={() => setTab("rentabilidad")}>Ver Rentabilidad (reporte de antes) →</Button>
+      )}
+      {["comparar", "ventas", "rentabilidad"].includes(tab) && (
+        <Button variant="link" size="auto" className="mb-3" onClick={() => setTab(tab === "rentabilidad" ? "finanzas" : "resumen")}>← Volver a la propuesta nueva</Button>
+      )}
       {tab === "comparar" && <ComparativoView pedidos={pedidos} historico={historico} />}
 
       {tab === "rentabilidad" && (
@@ -9877,7 +10460,7 @@ function ReportesView({ pedirGasto = 0, pedidos, historico, onGuardarHistorico, 
               return (
                 <Item key={g.id} asChild size="sm">
                   <button type="button" onClick={() => setGastoAbiertoId(g.id)}>
-                    <ItemMedia variant="icon" className="af-gasto-icono">{iconoGasto(g)}</ItemMedia>
+                    <ItemMedia variant="icon" className="af-gasto-icono"><LogoTienda tienda={g.tienda}>{iconoGasto(g)}</LogoTienda></ItemMedia>
                     <ItemContent className="min-w-0">
                       <ItemTitle className="w-full">
                         <span className="truncate">{g.tienda || g.descripcion || g.categoria}</span>
@@ -18191,6 +18774,45 @@ html { touch-action: manipulation; }
 /* Botón para desplegar/ocultar secciones secundarias (entregados, paelleras) */
 .af-colapsable-btn { display: flex; align-items: center; gap: 8px; width: 100%; padding: 12px 16px; border-radius: var(--radius-md); border: 1px solid var(--line); background: var(--surface); font-weight: 700; font-size: var(--text-sm); color: var(--ink-soft); cursor: pointer; font-family: var(--fuente-titulos); transition: all 0.15s ease; }
 
+.af-vr { padding-bottom: 64px; }
+.af-vr-grande { font-family: var(--fuente-titulos); font-size: 36px; font-weight: 700; color: var(--ink); line-height: 1.2; }
+.af-vr-mediano { font-size: 20px; font-weight: 700; color: var(--ink); white-space: nowrap; }
+.af-vr-separa { height: 1px; background: hsl(var(--border)); margin: 12px 0; }
+.af-vr-nota { margin-top: 12px; padding-top: 12px; border-top: 1px solid hsl(var(--border)); font-size: var(--text-sm); color: hsl(var(--muted-foreground)); }
+.af-vr-barras { display: flex; align-items: flex-end; gap: 4px; height: 212px; }
+.af-vr-col { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; height: 100%; border-radius: 8px; padding-top: 4px; }
+.af-vr-col-hoy { background: hsl(var(--primary) / 0.07); }
+.af-vr-valor { font-size: 12px; font-weight: 700; color: var(--ink); white-space: nowrap; height: 16px; line-height: 16px; }
+.af-vr-valor-antes { font-size: 12px; color: hsl(var(--muted-foreground)); white-space: nowrap; height: 16px; line-height: 16px; }
+.af-vr-barras-anio .af-vr-valor, .af-vr-barras-anio .af-vr-valor-antes, .af-vr-barras-anio .af-vr-x { font-size: 10px; letter-spacing: -0.2px; }
+.af-vr-par { flex: 1; width: 100%; display: flex; align-items: flex-end; justify-content: center; gap: 4px; }
+.af-vr-barra { width: 40%; max-width: 24px; border-radius: 4px 4px 0 0; }
+.af-vr-barras-anio .af-vr-par { gap: 0; }
+.af-vr-esta { background: hsl(var(--primary)); }
+.af-vr-antes { background: hsl(var(--muted-foreground) / 0.3); }
+.af-vr-futuro { background: repeating-linear-gradient(-45deg, hsl(var(--primary) / 0.45) 0 4px, hsl(var(--primary) / 0.2) 4px 8px); }
+.af-vr-progreso { height: 12px; border-radius: 999px; background: hsl(var(--secondary)); overflow: hidden; margin: 12px 0; }
+.af-vr-progreso span { display: block; height: 100%; background: hsl(var(--exito)); border-radius: 999px; }
+.af-vr-dato { display: flex; flex-direction: column; gap: 4px; padding: 12px; border-radius: 12px; background: hsl(var(--secondary) / 0.5); }
+.af-vr-meta { margin-top: 12px; padding: 8px 12px; border-radius: 12px; background: hsl(var(--secondary) / 0.5); font-size: var(--text-sm); color: hsl(var(--muted-foreground)); }
+.af-vr-meta b { color: var(--ink); }
+.af-vr-seccion { font-family: var(--fuente-titulos); font-size: 20px; font-weight: 700; color: var(--ink); margin: 24px 0 12px; padding-top: 16px; border-top: 1px solid hsl(var(--border)); }
+.af-vr-raya { display: inline-block; width: 16px; height: 4px; border-radius: 999px; }
+.af-vr-punto { display: inline-block; width: 12px; height: 12px; border-radius: 999px; }
+.af-vr-x { font-size: 12px; color: hsl(var(--muted-foreground)); margin-top: 4px; white-space: nowrap; }
+.af-vr-col-hoy .af-vr-x { font-weight: 700; color: var(--ink); }
+.af-vr-dia { font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.4px; color: var(--ink); padding: 16px 0 4px; border-bottom: 2px solid hsl(var(--border)); }
+.af-vr-para { font-size: 12px; color: hsl(var(--muted-foreground)); background: hsl(var(--secondary)); border-radius: 999px; padding: 0 8px; white-space: nowrap; }
+.af-vr-fila { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid hsl(var(--border)); }
+.af-vr-fila:first-of-type, .af-vr-dia + .af-vr-fila { border-top: 0; }
+.af-vr-ico { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 999px; background: hsl(var(--secondary)); color: hsl(var(--secondary-foreground)); flex-shrink: 0; }
+.af-vr-monto { font-weight: 700; font-size: var(--text-sm); color: hsl(var(--exito-fuerte)); white-space: nowrap; }
+.af-vr-monto-normal { color: var(--ink); }
+.af-vr-fecha { display: flex; flex-direction: column; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: 12px; background: hsl(var(--secondary)); font-size: 12px; line-height: 1.1; flex-shrink: 0; color: hsl(var(--secondary-foreground)); }
+.af-vr-fecha b { font-size: 16px; }
+.af-vr-fecha-alerta { background: hsl(var(--pimenton) / 0.15); color: hsl(var(--pimenton)); }
+.af-vr-fecha-pronto { background: hsl(var(--azafran, 40 90% 50%) / 0.2); }
+.text-pimenton { color: hsl(var(--pimenton)); }
 .af-produccion-box { background: var(--olive-soft); border-radius: var(--radius-md); padding: 12px 16px; margin-top: 8px; }
 .af-produccion-row { display: flex; align-items: baseline; gap: 8px; padding: 4px 0; font-size: var(--text-sm); color: var(--ink); }
 .af-produccion-nota { font-size: var(--text-xs); color: var(--ink-soft); font-style: italic; padding: 4px 0 2px; }
@@ -18201,6 +18823,19 @@ html { touch-action: manipulation; }
 .af-produccion-paella .af-produccion-total { border-top: 0; margin-top: 0; padding-top: 4px; }
 .af-produccion-paella .af-produccion-row:not(.af-produccion-total) { padding-left: 12px; }
 .af-produccion-nombre { flex-shrink: 0; }
+.af-produccion-box > .af-produccion-subtitle:first-child { border-top: 0; margin-top: 0; padding-top: 0; }
+.af-produccion-grande-btn { display: flex; margin: 8px 0 0 auto; }
+.af-produccion-modal { width: 100%; max-width: 40rem; max-height: 92vh; padding: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--surface); border-radius: var(--radius-lg); }
+.af-produccion-modal-cabeza { display: flex; align-items: center; justify-content: space-between; padding: 16px 20px 8px; }
+.af-produccion-modal-titulo { display: flex; align-items: center; gap: 8px; font-family: var(--fuente-titulos); font-weight: 700; font-size: var(--text-lg); color: var(--ink); }
+.af-produccion-modal-x { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 999px; color: var(--ink-soft); }
+.af-produccion-modal-cuerpo { overflow-y: auto; padding: 0 16px 20px; }
+.af-produccion-modal .af-produccion-row, .af-produccion-modal .af-produccion-cambio-linea, .af-produccion-modal .af-produccion-cambio-titulo { font-size: var(--text-base); }
+.af-produccion-aviso { color: hsl(var(--pimenton)); font-weight: 700; }
+.af-produccion-cambio { background: var(--surface); border-radius: var(--radius-sm, 8px); padding: 8px 12px; margin-top: 8px; border-left: 3px solid hsl(var(--pimenton)); }
+.af-produccion-cambio-titulo { font-weight: 700; font-size: var(--text-sm); color: var(--ink); }
+.af-produccion-cambio-linea { font-size: var(--text-sm); color: var(--ink); margin-top: 2px; }
+.af-produccion-cambio-quien { font-size: var(--text-xs); color: var(--ink-soft); margin-top: 4px; }
 .af-produccion-puntos { flex: 1 1 auto; min-width: 12px; border-bottom: 1.5px dotted var(--ink-soft); opacity: 0.45; margin-bottom: 4px; }
 .af-produccion-valor { flex-shrink: 0; font-weight: 700; font-family: var(--fuente-titulos); color: var(--olive); }
 .af-produccion-subtitle { font-family: var(--fuente-titulos); font-weight: 700; font-size: var(--text-2xs); text-transform: uppercase; letter-spacing: 0.05em; color: var(--ink-soft); margin: 12px 0 2px; padding-top: 8px; border-top: 1px dashed rgba(91,112,82,0.3); }
@@ -19109,6 +19744,9 @@ body:has(input:focus, textarea:focus) .af-fab { opacity: 0; pointer-events: none
 .af-gastos-barra { flex-wrap: nowrap; margin-top: 8px; }
 .af-gasto-icono { width: 40px; height: 40px; border-radius: 12px; background: hsl(var(--muted)); color: hsl(var(--foreground)); }
 .af-gasto-icono svg { width: 18px; height: 18px; }
+.af-gasto-logo-caja { display: contents; }
+.af-gasto-icono:has(.af-gasto-logo-listo) { background: #fff; border: 1px solid hsl(var(--border)); overflow: hidden; padding: 4px; }
+.af-gasto-logo { width: 100%; height: 100%; object-fit: contain; border-radius: 8px; }
 .af-punto-aviso { position: absolute; top: -2px; right: -2px; width: 10px; height: 10px; border-radius: 999px; background: hsl(var(--destructive)); border: 2px solid var(--bg); }
 .af-filtros-hoja .af-mes-pills { flex-wrap: wrap; overflow: visible; }
 .af-filtros-hoja .af-aviso-facturar { width: 100%; justify-content: flex-start; text-align: left; flex-wrap: wrap; }
