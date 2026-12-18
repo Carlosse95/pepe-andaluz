@@ -5943,7 +5943,10 @@ const ESTADOS_FACTURA = [
   { id: "facturado", label: "Facturada" },
   { id: "no_aplica", label: "No se factura" },
 ];
-const estadoFacturaDe = (g) => (g?.facturado ? "facturado" : g?.sinFactura ? "no_aplica" : "pendiente");
+// Gastos fijos (hipoteca, coche, internet, sueldos) y sueldos nunca traen
+// factura de una tienda: antes caían solos en "Falta facturar" (66 mil de los
+// 94 mil "por facturar" de diciembre 2026 eran eso).
+const estadoFacturaDe = (g) => (g?.facturado ? "facturado" : g?.sinFactura || g?.esFijo || g?.categoria === "Sueldos" ? "no_aplica" : "pendiente");
 
 // En el súper casi siempre se compra despensa del negocio. Se propone sola la
 // categoría para que capturar un gasto sea decir cuánto y en dónde, nada más;
@@ -7887,6 +7890,204 @@ function LogoDominio({ dominio, children }) {
   );
 }
 
+// ---------- Reportes · Dinero (18 dic 2026) ----------
+// Lo que Pepe quiere saber al entrar: cuánto le quedó al negocio este mes y
+// en qué se le va. Mismas reglas que Ventas: "entró" es lo cobrado de los
+// pedidos entregados hasta hoy (el mismo número que Ya pagado en Ventas →
+// Mes), y los gastos cuentan solo hasta hoy: la hipoteca del 28 no se resta
+// el 18. Lo que todavía no pasa va aparte, en "Falta por salir".
+function DineroResumenView({ pedidos, historico, gastos, onVerPorFacturar }) {
+  const hoy = todayISO();
+  const mesHoy = hoy.slice(0, 7);
+  const [mes, setMes] = useState(mesHoy);
+  const [bolsa, setBolsa] = useState("negocio");
+  const [, mNum] = partesISO(`${mes}-01`);
+  const nombreMes = MESES[mNum - 1];
+  const finMes = `${mes}-${String(diasDelMes(`${mes}-01`)).padStart(2, "0")}`;
+  const enCurso = mes === mesHoy;
+  const corte = enCurso ? hoy : finMes;
+  const monto = (g) => parseFloat(g.monto) || 0;
+  const suma = (l) => l.reduce((s, g) => s + monto(g), 0);
+
+  // Igual que "Ya pagado" de Ventas → Mes: lo pagado de cada pedido, sin
+  // pasar de su total. Entró + anticipos = Ya pagado de Ventas, al peso.
+  const pagadoDe = (p) => Math.min(cobradoDePedido(p), parseFloat(p.total) || 0);
+  const { entro, anticipos } = useMemo(() => {
+    let app = 0, adelantado = 0;
+    pedidos.forEach((p) => {
+      if (p.estado === "cancelado" || !p.fecha || p.fecha.slice(0, 7) !== mes) return;
+      if (p.fecha <= corte) app += pagadoDe(p); else adelantado += pagadoDe(p);
+    });
+    return { entro: !enCurso && corte < hoy ? Math.max(app, Number(historico?.[mes]) || 0) : app, anticipos: adelantado };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pedidos, historico, mes, corte, enCurso, hoy]);
+
+  const delMes = gastos.filter((g) => g.fecha && g.fecha.slice(0, 7) === mes);
+  const hechos = delMes.filter((g) => g.fecha <= hoy);
+  const porSalir = delMes.filter((g) => g.fecha > hoy).sort((a, b) => a.fecha.localeCompare(b.fecha));
+  const negocio = suma(hechos.filter(esDelNegocio));
+  const casa = suma(hechos.filter((g) => !esDelNegocio(g)));
+  const quedo = entro - negocio;
+  const teQueda = quedo - casa;
+  // Julio 2026 tiene solo 2 gastos apuntados: el "quedó" salía de $237 mil.
+  // Los gastos se apuntan completos desde agosto de 2026.
+  const hayGastos = mes >= "2026-08" && delMes.length > 0;
+
+  const pendientes = gastos.filter((g) => g.fecha && g.fecha <= hoy && estadoFacturaDe(g) === "pendiente");
+
+  const deLaBolsa = hechos.filter((g) => (bolsa === "negocio" ? esDelNegocio(g) : !esDelNegocio(g)));
+  const totalBolsa = suma(deLaBolsa);
+  const categorias = [...deLaBolsa.reduce((m, g) => m.set(g.categoria || "Otros", (m.get(g.categoria || "Otros") || 0) + monto(g)), new Map())]
+    .map(([nombre, valor]) => ({ nombre, valor })).sort((a, b) => b.valor - a.valor);
+  const mayor = categorias[0]?.valor || 1;
+
+  // Compras a meses que siguen vivas: la mensualidad, en qué pago van y
+  // cuánto falta. Cada pago ya vive como un gasto con su fecha.
+  const aMeses = useMemo(() => {
+    const grupos = new Map();
+    gastos.forEach((g) => { if (g.meses?.grupo) { const l = grupos.get(g.meses.grupo) || []; l.push(g); grupos.set(g.meses.grupo, l); } });
+    return [...grupos.values()].map((l) => {
+      l.sort((a, b) => a.fecha.localeCompare(b.fecha));
+      const futuros = l.filter((g) => g.fecha > hoy);
+      if (!futuros.length) return null;
+      const pagados = l.length - futuros.length;
+      return { id: l[0].meses.grupo, nombre: l[0].descripcion || l[0].tienda || "Compra a meses", tienda: l[0].tienda, ambito: ambitoDe(l[0]),
+        mensual: monto(futuros[0]), pago: pagados, de: l[0].meses.de || l.length, falta: suma(futuros), termina: l[l.length - 1].fecha };
+    }).filter(Boolean).sort((a, b) => b.falta - a.falta);
+  }, [gastos, hoy]);
+  const mensualAMeses = aMeses.reduce((s, x) => s + x.mensual, 0);
+
+  return (
+    <div className="af-vr af-vd">
+      <div className="mb-3 flex items-center justify-between">
+        <Button variant="ghost" size="icon" aria-label="Mes anterior" onClick={() => setMes(moverMes(`${mes}-01`, -1).slice(0, 7))}><CircleChevronLeft size={24} /></Button>
+        <div className="text-center">
+          <div className="font-semibold text-foreground">{nombreMes} {mes.slice(0, 4)}</div>
+          {enCurso && <div className="text-sm text-muted-foreground">va hasta hoy</div>}
+        </div>
+        <Button variant="ghost" size="icon" aria-label="Mes siguiente" disabled={mes >= mesHoy} onClick={() => setMes(moverMes(`${mes}-01`, 1).slice(0, 7))}><CircleChevronRight size={24} /></Button>
+      </div>
+
+      <Card className="mb-4 p-4">
+        {hayGastos ? (
+          <>
+            <div className="text-sm text-muted-foreground">Le quedó al negocio{enCurso ? " hasta hoy" : ""}</div>
+            <div className={cn("af-vr-grande", quedo < 0 && "text-pimenton")}>{quedo < 0 ? "−" : ""}{pesos(Math.abs(quedo))}</div>
+            <div className="af-vr-progreso af-vd-progreso"><span style={{ width: `${entro ? Math.min(100, Math.round((negocio / entro) * 100)) : 0}%` }} /></div>
+            <div className="grid grid-cols-2 gap-2">
+              <div className="af-vr-dato">
+                <span className="text-sm text-muted-foreground">Entró de lo entregado</span>
+                <span className="af-vr-mediano">{pesos(entro)}</span>
+              </div>
+              <div className="af-vr-dato">
+                <span className="flex items-center gap-1 text-sm text-muted-foreground"><span className="af-vr-punto" style={{ background: "hsl(var(--pimenton))" }} /> Gastos del negocio</span>
+                <span className="af-vr-mediano">−{pesos(negocio)}</span>
+              </div>
+            </div>
+            {anticipos > 0 && (
+              <div className="af-vr-meta">
+                Además ya te dieron <b>{pesos(anticipos)}</b> de anticipos de pedidos que faltan este mes: cuentan el día que se entregan.
+              </div>
+            )}
+            {casa > 0 && (
+              <div className="af-vr-meta">
+                Gastos de la casa: <b>−{pesos(casa)}</b> · te queda <b>{teQueda < 0 ? "−" : ""}{pesos(Math.abs(teQueda))}</b>
+              </div>
+            )}
+          </>
+        ) : (
+          <>
+            <div className="text-sm text-muted-foreground">Entró en {nombreMes.toLowerCase()}</div>
+            <div className="af-vr-grande">{pesos(entro)}</div>
+            <div className="af-vr-meta">De este mes no hay gastos apuntados (se apuntan completos desde agosto de 2026), así que no se puede saber cuánto quedó.</div>
+          </>
+        )}
+      </Card>
+
+      {pendientes.length > 0 && (
+        <button type="button" className="af-vd-aviso mb-4" onClick={onVerPorFacturar}>
+          <Receipt size={20} />
+          <span className="min-w-0 flex-1 text-left"><b>{pendientes.length} {pendientes.length === 1 ? "gasto" : "gastos"} por facturar</b> · {pesos(suma(pendientes))}</span>
+          <span className="text-sm font-semibold">Ver</span>
+        </button>
+      )}
+
+      {porSalir.length > 0 && (
+        <Card className="mb-4 p-4">
+          <div className="flex items-baseline justify-between gap-2">
+            <div className="font-semibold text-foreground">Falta por salir este mes</div>
+            <span className="font-semibold tabular-nums">−{pesos(suma(porSalir))}</span>
+          </div>
+          <div className="mt-2">
+            {porSalir.map((g) => (
+              <div key={g.id} className="af-vr-fila">
+                <FechaChip iso={g.fecha} />
+                <div className="min-w-0 flex-1">
+                  <div className="truncate font-semibold text-foreground">{g.descripcion || g.tienda || g.categoria}</div>
+                  <div className="text-sm text-muted-foreground">{esDelNegocio(g) ? "Negocio" : "Casa"}{g.meses ? ` · pago ${g.meses.pago} de ${g.meses.de}` : g.esFijo ? " · gasto fijo" : ""}</div>
+                </div>
+                <span className="af-vr-monto af-vr-monto-normal">−{pesos(monto(g))}</span>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
+
+      {hechos.length > 0 && (
+        <Card className="mb-4 p-4">
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <div className="font-semibold text-foreground">¿En qué se te va?</div>
+            <Tabs value={bolsa} onValueChange={setBolsa}>
+              <TabsList>
+                <TabsTrigger value="negocio">Negocio</TabsTrigger>
+                <TabsTrigger value="casa">Casa</TabsTrigger>
+              </TabsList>
+            </Tabs>
+          </div>
+          {categorias.length === 0 ? (
+            <div className="text-sm text-muted-foreground">Sin gastos de {bolsa === "negocio" ? "negocio" : "casa"} este mes.</div>
+          ) : categorias.map((c) => (
+            <div key={c.nombre} className="af-vd-barra">
+              <div className="flex items-baseline justify-between gap-2 text-sm">
+                <span className="font-semibold text-foreground">{c.nombre}</span>
+                <span className="tabular-nums"><b className="text-foreground">{pesos(c.valor)}</b> <span className="text-muted-foreground">· {Math.round((c.valor / (totalBolsa || 1)) * 100)}%</span></span>
+              </div>
+              <div className="af-vd-pista"><span style={{ width: `${Math.max(2, Math.round((c.valor / mayor) * 100))}%` }} /></div>
+            </div>
+          ))}
+        </Card>
+      )}
+
+      {aMeses.length > 0 && (
+        <Card className="mb-4 p-4">
+          <div className="flex items-baseline justify-between gap-2">
+            <div className="font-semibold text-foreground">Compras a meses</div>
+            <span className="text-sm text-muted-foreground"><b className="text-foreground">{pesos(mensualAMeses)}</b> al mes</span>
+          </div>
+          <div className="mt-2">
+            {aMeses.map((x) => (
+              <div key={x.id} className="af-vr-fila">
+                <span className="af-gasto-icono af-vd-ico"><LogoTienda tienda={x.tienda}><CreditCard /></LogoTienda></span>
+                <div className="min-w-0 flex-1">
+                  <div className="truncate font-semibold text-foreground">{x.nombre}</div>
+                  <div className="text-sm text-muted-foreground">Van {x.pago} de {x.de} · {x.ambito === "negocio" ? "Negocio" : "Casa"}</div>
+                  <div className="af-vd-pista af-vd-pista-chica"><span style={{ width: `${Math.round((x.pago / (x.de || 1)) * 100)}%` }} /></div>
+                </div>
+                <div className="flex flex-col items-end gap-1">
+                  <span className="af-vr-monto af-vr-monto-normal">{pesos(x.mensual)}/mes</span>
+                  <span className="af-vr-para">faltan {pesos(x.falta)}</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
+
+      <div className="af-vr-seccion">Gastos</div>
+    </div>
+  );
+}
+
 let pedirGastoAtendido = 0;
 function ReportesView({ pedirGasto = 0, pedidos, historico, onGuardarHistorico, clientes, gastos, onGuardarGastos, perfil, config, onGuardarConfig, showToast }) {
   const esAdmin = !perfil || perfil.rol === "admin";
@@ -8015,14 +8216,21 @@ function ReportesView({ pedirGasto = 0, pedidos, historico, onGuardarHistorico, 
     }
   });
 
+  // Misma regla que Ventas (18 dic 2026): sin cancelados, solo hasta hoy (los
+  // anticipos de pedidos que aún no se entregan no son de este mes todavía) y
+  // en un mes ya cerrado, lo mayor entre la app y la libreta.
   const valorMes = (a, m) => {
+    const hoyV = todayISO();
+    const mm = claveMes(a, m);
     let auto = 0;
     pedidos.forEach((p) => {
-      const [py, pm] = p.fecha.split("-").map(Number);
-      if (py === a && pm === m + 1) auto += dineroCobrado(p);
+      if (p.estado === "cancelado" || !p.fecha) return;
+      if (p.fecha.slice(0, 7) === mm && p.fecha <= hoyV) auto += dineroCobrado(p);
     });
+    const libreta = Number(historico[mm]) || 0;
+    if (mm < hoyV.slice(0, 7) && libreta > auto) return { valor: libreta, esAuto: false };
     if (auto > 0) return { valor: auto, esAuto: true };
-    return { valor: historico[claveMes(a, m)] || 0, esAuto: false };
+    return { valor: libreta, esAuto: false };
   };
 
   const totalAnio = MESES.reduce((acc, _, i) => acc + valorMes(anio, i).valor, 0);
@@ -8161,9 +8369,10 @@ function ReportesView({ pedirGasto = 0, pedidos, historico, onGuardarHistorico, 
 
   const gastoPorMes = Array(12).fill(0);
   const familiaPorMes = Array(12).fill(0);
+  const hoyFinanzas = todayISO();
   gastosAnioTodos.forEach((g) => {
     const m = Number(g.fecha.split("-")[1]) - 1;
-    if (m < 0 || m > 11) return;
+    if (m < 0 || m > 11 || g.fecha > hoyFinanzas) return; // lo que aún no se paga no cuenta
     if (esDelNegocio(g)) gastoPorMes[m] += parseFloat(g.monto) || 0;
     else familiaPorMes[m] += parseFloat(g.monto) || 0;
   });
@@ -8281,7 +8490,9 @@ function ReportesView({ pedirGasto = 0, pedidos, historico, onGuardarHistorico, 
   // lado y el aviso decía que faltaba uno cuando faltaban cuatro. Para decir
   // que algo NO se factura ya está su propia opción, que es la que lo saca de
   // esta cuenta.
-  const pendientesFactura = gastosAnioTodos.filter((g) => estadoFacturaDe(g) === "pendiente");
+  // De todos los años (un ticket del 28 dic sigue pendiente en enero) y sin
+  // los pagos a meses que todavía no llegan.
+  const pendientesFactura = gastos.filter((g) => g.fecha && g.fecha <= todayISO() && estadoFacturaDe(g) === "pendiente");
   const totalPorFacturar = sumar(pendientesFactura);
   // El plazo que se avisa tiene que salir de ESTOS mismos gastos. Antes venía
   // de otra lista —todos los años, y solo las tiendas con portal— así que el
@@ -8493,6 +8704,7 @@ function ReportesView({ pedirGasto = 0, pedidos, historico, onGuardarHistorico, 
       // los días que trae el mes, que no son los mismos en febrero que en mayo.
       monto: f.porDia > 0 ? f.porDia * diasDelMes : f.monto,
       esFijo: true,
+      sinFactura: true,
       // De qué regla salió: sin esto, marcarlo "No, solo esta vez" decía que
       // ya no se apuntaba pero la regla seguía viva.
       fijoId: f.id,
@@ -9410,9 +9622,6 @@ function ReportesView({ pedirGasto = 0, pedidos, historico, onGuardarHistorico, 
           <Button variant="link" size="auto" className="mb-3" onClick={() => setTab("ventas")}>Ver reportes de antes (libreta, mejores clientes) →</Button>
         </>
       )}
-      {tab === "finanzas" && (
-        <Button variant="link" size="auto" className="mb-3" onClick={() => setTab("rentabilidad")}>Ver Rentabilidad (reporte de antes) →</Button>
-      )}
       {["comparar", "ventas", "rentabilidad"].includes(tab) && (
         <Button variant="link" size="auto" className="mb-3" onClick={() => setTab(tab === "rentabilidad" ? "finanzas" : "resumen")}>← Volver a la propuesta nueva</Button>
       )}
@@ -10092,6 +10301,8 @@ function ReportesView({ pedirGasto = 0, pedidos, historico, onGuardarHistorico, 
 
       {tab === "finanzas" && (
       <div>
+        <DineroResumenView pedidos={pedidos} historico={historico} gastos={gastos}
+          onVerPorFacturar={() => { limpiarFiltros(); setFiltroFactura("pendiente"); setFiltroAmbito("todos"); setMesGasto("todos"); setFiltrosAbiertos(true); }} />
         <div className="af-year-switch">
           <Button variant="ghost" size="icon-sm" onClick={() => setAnio(anio - 1)}><CircleChevronLeft size={20} /></Button>
           <span className="af-year-label">{anio}</span>
@@ -10775,6 +10986,7 @@ function ReportesView({ pedirGasto = 0, pedidos, historico, onGuardarHistorico, 
           tendencia={tendenciaDelMes(datosClientesMensual.map((d) => d.nuevos), anio, "Los clientes nuevos", true)}
         />
 
+        <Button variant="link" size="auto" className="mb-3" onClick={() => setTab("rentabilidad")}>Ver cuánto deja cada platillo (reporte de antes) →</Button>
 
         {/* Quitar los tipos que se inventaron y ya no se quieren. */}
         {borrandoTipos && (
@@ -18791,6 +19003,14 @@ html { touch-action: manipulation; }
 .af-vr-esta { background: hsl(var(--primary)); }
 .af-vr-antes { background: hsl(var(--muted-foreground) / 0.3); }
 .af-vr-futuro { background: repeating-linear-gradient(-45deg, hsl(var(--primary) / 0.45) 0 4px, hsl(var(--primary) / 0.2) 4px 8px); }
+.af-vr-progreso.af-vd-progreso span { background: hsl(var(--pimenton)); }
+.af-vd-aviso { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 16px; border-radius: 12px; background: hsl(var(--azafran) / 0.15); color: var(--ink); border: 1px solid hsl(var(--azafran) / 0.4); }
+.af-vr.af-vd { padding-bottom: 0; }
+.af-vd-barra { padding: 8px 0; }
+.af-vd-pista { height: 8px; margin-top: 4px; border-radius: 999px; background: hsl(var(--secondary)); overflow: hidden; }
+.af-vd-pista span { display: block; height: 100%; border-radius: 999px; background: hsl(var(--primary)); }
+.af-vd-pista-chica { height: 4px; }
+.af-vd-ico { display: grid; place-items: center; flex-shrink: 0; }
 .af-vr-progreso { height: 12px; border-radius: 999px; background: hsl(var(--secondary)); overflow: hidden; margin: 12px 0; }
 .af-vr-progreso span { display: block; height: 100%; background: hsl(var(--exito)); border-radius: 999px; }
 .af-vr-dato { display: flex; flex-direction: column; gap: 4px; padding: 12px; border-radius: 12px; background: hsl(var(--secondary) / 0.5); }
