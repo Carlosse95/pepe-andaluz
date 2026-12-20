@@ -7509,12 +7509,71 @@ const mensajePedirAnticipo = (p, pago) => [
   "¡Muchas gracias!",
 ].join("\n").replace("pedido  del", "pedido del");
 
-function BotonRecordar({ telefono, texto, children }) {
-  if (!String(telefono || "").trim()) return <span className="text-xs text-muted-foreground">sin teléfono</span>;
+// Para no mandarle dos veces a la misma persona (Carlos, 20 dic 2026): al
+// tocar el botón se apunta en el pedido (`recordatorios`), así lo ven todos los
+// aparatos. Va aparte de `avisosEnviados` porque eso decide qué mensaje se
+// ofrece al guardar el pedido. `tipo` es "anticipo" o "pago".
+const recordadoEn = (p, tipo) => (p.recordatorios || {})[tipo] || 0;
+const cuandoSeMando = (ms) => {
+  const dia = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Merida", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(ms));
+  return dia === todayISO() ? horaMerida(ms) : fechaCorta(dia);
+};
+// Otro pedido de la misma persona al que ya se le mandó el mismo recordatorio.
+const otroRecordado = (lista, p, tipo) => {
+  const tel = telWhatsApp(p.clienteTelefono);
+  return tel ? lista.find((x) => x.id !== p.id && recordadoEn(x, tipo) && telWhatsApp(x.clienteTelefono) === tel) : undefined;
+};
+// Los que ya se habían mandado al entrar van al final; los que se mandan
+// estando aquí se quedan en su lugar, para que la lista no brinque.
+const faltantesPrimero = (lista, yaEstaban) => [...lista.filter((p) => !yaEstaban.has(p.id)), ...lista.filter((p) => yaEstaban.has(p.id))];
+// Lista cerrada: siempre enseña los 5 siguientes que faltan por mandar.
+const hastaCincoFaltantes = (lista, tipo) => {
+  const faltan = lista.flatMap((p, i) => (recordadoEn(p, tipo) ? [] : [i]));
+  const ultimo = faltan[Math.min(faltan.length, 5) - 1] ?? -1;
+  return lista.slice(0, Math.max(5, ultimo + 1));
+};
+
+function ResumenRecordatorios({ lista, tipo }) {
+  const enviados = lista.filter((p) => recordadoEn(p, tipo)).length;
+  if (!enviados) return null;
+  const faltan = lista.length - enviados;
+  return <div className="mb-1 text-sm font-medium text-foreground">{enviados === 1 ? "1 enviado" : `${enviados} enviados`} · {faltan === 0 ? "ya no falta ninguno" : faltan === 1 ? "falta 1" : `faltan ${faltan}`}</div>;
+}
+
+function BotonRecordar({ p, tipo, lista, texto, onRecordado, children }) {
+  const [preguntar, setPreguntar] = useState(false);
+  if (!String(p.clienteTelefono || "").trim()) return <span className="text-xs text-muted-foreground">sin teléfono</span>;
+  const enviado = recordadoEn(p, tipo);
+  const otro = enviado ? undefined : otroRecordado(lista, p, tipo);
+  const mandar = () => { setPreguntar(false); onRecordado(p.id, tipo, true); abrirWhatsApp(p.clienteTelefono, texto); };
   return (
-    <button className={cn(badgeVariants({ variant: "plain" }), "af-chip-wa-mini af-chip-toque inline-flex")} onClick={() => abrirWhatsApp(telefono, texto)}>
-      <MessageCircle size={12} /> {children}
-    </button>
+    <>
+      <button
+        className={cn(badgeVariants({ variant: "plain" }), "af-chip-toque inline-flex", enviado ? "af-chip-enviado" : "af-chip-wa-mini")}
+        onClick={() => (enviado || otro ? setPreguntar(true) : mandar())}
+      >
+        {enviado ? <><Check size={12} /> Enviado {cuandoSeMando(enviado)}</> : <><MessageCircle size={12} /> {children}</>}
+      </button>
+      {otro && <span className="text-xs text-muted-foreground">ya le escribiste{otro.folio ? ` por el #${otro.folio}` : ""}</span>}
+      <AlertDialog open={preguntar} onOpenChange={setPreguntar}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogMedia tono="aviso"><MessageCircle /></AlertDialogMedia>
+            <AlertDialogTitle>Ya le enviaste a {primerNombre(p) || "este cliente"}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {otro
+                ? `Le mandaste un recordatorio por su otro pedido${otro.folio ? ` (#${otro.folio})` : ""}. ¿Le mandas también el de este?`
+                : "¿Quieres mandarle el recordatorio otra vez?"}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>No mandar</AlertDialogCancel>
+            <AlertDialogAction onClick={mandar}>{otro ? "Sí, mandar" : "Mandar otra vez"}</AlertDialogAction>
+          </AlertDialogFooter>
+          {enviado > 0 && <Button variant="link" size="auto" className="mx-auto" onClick={() => { setPreguntar(false); onRecordado(p.id, tipo, false); }}>No lo mandé, quitar la marca</Button>}
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
   );
 }
 
@@ -7523,7 +7582,7 @@ function FechaChip({ iso, tono }) {
   return <span className={cn("af-vr-fecha", tono && `af-vr-fecha-${tono}`)}><b>{d}</b>{MESES[m - 1].slice(0, 3).toLowerCase()}</span>;
 }
 
-function VentasResumenView({ pedidos, historico, config }) {
+function VentasResumenView({ pedidos, historico, config, onRecordado }) {
   const hoy = todayISO();
   const [periodo, setPeriodo] = useState("semana");
   const [ancla, setAncla] = useState(hoy);
@@ -7587,6 +7646,11 @@ function VentasResumenView({ pedidos, historico, config }) {
   const [verDeben, setVerDeben] = useState(false);
   const [verAnticipo, setVerAnticipo] = useState(false);
   const enDosDias = moverFechaISO(hoy, 2);
+  // Los recordatorios que ya estaban mandados al entrar a esta pantalla.
+  const [yaAnticipo] = useState(() => new Set(pedidos.filter((p) => recordadoEn(p, "anticipo")).map((p) => p.id)));
+  const [yaPago] = useState(() => new Set(pedidos.filter((p) => recordadoEn(p, "pago")).map((p) => p.id)));
+  const debenOrden = faltantesPrimero(deben, yaPago), debenCorta = hastaCincoFaltantes(debenOrden, "pago");
+  const anticipoOrden = faltantesPrimero(sinAnticipo, yaAnticipo), anticipoCorta = hastaCincoFaltantes(anticipoOrden, "anticipo");
 
   // Pepe (17 dic 2026) pidió de vuelta la gráfica de línea del mes, contando
   // TODOS los pedidos, pagados o no, y cuánto de eso ya está pagado.
@@ -7788,7 +7852,8 @@ function VentasResumenView({ pedidos, historico, config }) {
           <div className="font-semibold text-foreground">{pesos(totalDeben)}</div>
         </div>
         {deben.length === 0 && <div className="py-2 text-sm text-muted-foreground">Nadie te debe de pedidos ya entregados. 🎉</div>}
-        {(verDeben ? deben : deben.slice(0, 5)).map((p) => (
+        <ResumenRecordatorios lista={deben} tipo="pago" />
+        {(verDeben ? debenOrden : debenCorta).map((p) => (
           <div key={p.id} className="af-vr-fila">
             <FechaChip iso={p.fecha} tono="alerta" />
             <span className="min-w-0 flex-1">
@@ -7797,11 +7862,11 @@ function VentasResumenView({ pedidos, historico, config }) {
             </span>
             <span className="flex flex-col items-end gap-1">
               <span className="af-vr-monto">{pesos(saldoDe2(p))}</span>
-              <BotonRecordar telefono={p.clienteTelefono} texto={mensajeRecordarPago(p, saldoDe2(p), config?.pago)}>Recordar</BotonRecordar>
+              <BotonRecordar p={p} tipo="pago" lista={deben} onRecordado={onRecordado} texto={mensajeRecordarPago(p, saldoDe2(p), config?.pago)}>Recordar</BotonRecordar>
             </span>
           </div>
         ))}
-        {deben.length > 5 && <Button variant="link" size="auto" className="mt-2" onClick={() => setVerDeben(!verDeben)}>{verDeben ? "Ver menos" : `Ver los ${deben.length}`}</Button>}
+        {(verDeben ? deben.length > 5 : deben.length > debenCorta.length) && <Button variant="link" size="auto" className="mt-2" onClick={() => setVerDeben(!verDeben)}>{verDeben ? "Ver menos" : `Ver los ${deben.length}`}</Button>}
 
       </Card>
       {sinAnticipo.length > 0 && (
@@ -7810,17 +7875,20 @@ function VentasResumenView({ pedidos, historico, config }) {
               <div className="font-semibold text-foreground">Falta anticipo</div>
               <div className="text-sm text-muted-foreground">{sinAnticipo.length} {sinAnticipo.length === 1 ? "pedido" : "pedidos"}</div>
             </div>
-            {(verAnticipo ? sinAnticipo : sinAnticipo.slice(0, 5)).map((p) => (
+            <ResumenRecordatorios lista={sinAnticipo} tipo="anticipo" />
+            {(verAnticipo ? anticipoOrden : anticipoCorta).map((p) => (
               <div key={p.id} className="af-vr-fila">
                 <FechaChip iso={p.fecha} tono={p.fecha <= enDosDias ? "pronto" : ""} />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate font-medium text-foreground">{p.clienteNombre || "Sin nombre"}</span>
                   <span className="block text-sm text-muted-foreground">{p.folio ? `#${p.folio} · ` : ""}{pesos(p.total)}</span>
                 </span>
-                <BotonRecordar telefono={p.clienteTelefono} texto={mensajePedirAnticipo(p, config?.pago)}>Pedir anticipo</BotonRecordar>
+                <span className="flex flex-col items-end gap-1">
+                  <BotonRecordar p={p} tipo="anticipo" lista={sinAnticipo} onRecordado={onRecordado} texto={mensajePedirAnticipo(p, config?.pago)}>Pedir anticipo</BotonRecordar>
+                </span>
               </div>
             ))}
-            {sinAnticipo.length > 5 && <Button variant="link" size="auto" className="mt-2" onClick={() => setVerAnticipo(!verAnticipo)}>{verAnticipo ? "Ver menos" : `Ver los ${sinAnticipo.length}`}</Button>}
+            {(verAnticipo ? sinAnticipo.length > 5 : sinAnticipo.length > anticipoCorta.length) && <Button variant="link" size="auto" className="mt-2" onClick={() => setVerAnticipo(!verAnticipo)}>{verAnticipo ? "Ver menos" : `Ver los ${sinAnticipo.length}`}</Button>}
         </Card>
       )}
       {porConfirmar.length > 0 && (
@@ -8090,7 +8158,7 @@ function DineroResumenView({ pedidos, historico, gastos, onVerPorFacturar }) {
 }
 
 let pedirGastoAtendido = 0;
-function ReportesView({ pedirGasto = 0, pedidos, historico, onGuardarHistorico, clientes, gastos, onGuardarGastos, perfil, config, onGuardarConfig, showToast }) {
+function ReportesView({ onRecordado, pedirGasto = 0, pedidos, historico, onGuardarHistorico, clientes, gastos, onGuardarGastos, perfil, config, onGuardarConfig, showToast }) {
   const esAdmin = !perfil || perfil.rol === "admin";
   const [tab, setTab] = useState("resumen");
   const [anio, setAnio] = useState(new Date().getFullYear());
@@ -9619,7 +9687,7 @@ function ReportesView({ pedirGasto = 0, pedidos, historico, onGuardarHistorico, 
 
       {tab === "resumen" && (
         <>
-          <VentasResumenView pedidos={pedidos} historico={historico} config={config} />
+          <VentasResumenView pedidos={pedidos} historico={historico} config={config} onRecordado={onRecordado} />
           <Button variant="link" size="auto" className="mb-3" onClick={() => setTab("ventas")}>Ver reportes de antes (libreta, mejores clientes) →</Button>
         </>
       )}
@@ -17209,6 +17277,10 @@ export default function App() {
     );
   };
 
+  // Recordatorio de anticipo o de pago mandado desde Reportes (o quitar la marca).
+  const apuntarRecordatorio = (pedidoId, tipo, mandado) =>
+    guardarPedidos(pedidosRef.current.map((p) => (p.id !== pedidoId ? p : { ...p, recordatorios: { ...(p.recordatorios || {}), [tipo]: mandado ? Date.now() : 0 } })));
+
   // `tipo` decide qué mensaje se manda; `extra` trae lo que ese mensaje
   // necesite (por ahora, cuánto acaba de abonar).
   const enviarAvisoWhatsApp = (pedido, tipo, extra) => {
@@ -18508,7 +18580,7 @@ export default function App() {
               avisosPendientes={avisosPendientes}
             />
           )}
-          {view === "reportes" && <ReportesView pedirGasto={pedirGasto} pedidos={pedidos} historico={historico} onGuardarHistorico={guardarHistorico} clientes={clientes} gastos={gastos} onGuardarGastos={guardarGastos} perfil={perfil} config={config} onGuardarConfig={guardarConfig} showToast={showToast} />}
+          {view === "reportes" && <ReportesView onRecordado={apuntarRecordatorio} pedirGasto={pedirGasto} pedidos={pedidos} historico={historico} onGuardarHistorico={guardarHistorico} clientes={clientes} gastos={gastos} onGuardarGastos={guardarGastos} perfil={perfil} config={config} onGuardarConfig={guardarConfig} showToast={showToast} />}
           {view === "presupuestos" && <PresupuestosView presupuestos={presupuestos} onAbrir={irAEditarPresupuesto} onAceptar={aceptarPresupuesto} onNuevo={() => goToNuevoPresupuesto()} />}
           {view === "deudas" && <DeudasView deudas={config?.deudas || []} onGuardar={guardarDeudas} showToast={showToast} />}
           {view === "historial" && (
@@ -19362,6 +19434,7 @@ html { touch-action: manipulation; }
 /* Se ven chicos, pero el dedo les atina: el área de toque es más alta. */
 .af-chip-toque { position: relative; overflow: visible; }
 .af-chip-toque::after { content: ""; position: absolute; inset: -10px -4px; }
+.af-chip-enviado { background: transparent; color: hsl(var(--muted-foreground)); border: 1px solid hsl(var(--border)); cursor: pointer; gap: 4px; }
 .af-chip-wa-mini { background: color-mix(in srgb, #25D366 18%, transparent); color: hsl(var(--exito-fuerte)); font-weight: 700; border: none; cursor: pointer; gap: 4px; }
 
 .af-fab { position: absolute; bottom: 78px; right: 20px; background: var(--wine); color: white; width: 54px; height: 54px; border-radius: 50%; display: flex; align-items: center; justify-content: center; border: none; box-shadow: 0 6px 16px rgba(193,66,31,0.35); z-index: 10; transition: transform 0.18s ease, box-shadow 0.18s ease; cursor: pointer; }
