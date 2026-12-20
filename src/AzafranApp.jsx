@@ -1,3 +1,4 @@
+import { dondeVa, irA } from "./vistaVisible.js";
 import React, { useState, useEffect, useLayoutEffect, useRef, useMemo } from "react";
 import { flushSync } from "react-dom";
 import { cn } from "@/lib/utils";
@@ -3108,7 +3109,13 @@ function CampoConSugerencias({ value, onChange, sugerencias = [], className = "a
         placeholder={placeholder}
         onChange={(e) => { onChange(e.target.value); setAbierto(true); setResaltado(-1); }}
         onFocus={() => setAbierto(true)}
-        onBlur={onBlur}
+        onBlur={(e) => {
+          onBlur?.(e);
+          // Al guardar el teclado con la palomita la lista se quedaba abierta
+          // tapando lo de abajo. La espera deja que el toque en la lista entre.
+          const campo = e.currentTarget;
+          setTimeout(() => { if (document.activeElement !== campo) setAbierto(false); }, 250);
+        }}
         onKeyDown={(e) => {
           if (!abierto || !opciones.length) return;
           if (e.key === "ArrowDown") { e.preventDefault(); setResaltado((i) => (i + 1) % opciones.length); }
@@ -7389,43 +7396,6 @@ function ComparativoView({ pedidos, historico }) {
   );
 }
 
-// ---------- Finanzas: a dónde se fue el dinero ----------
-// Los mismos gastos que enseña la tabla de arriba (con sus filtros), por
-// tipo, en porcentaje del total. Va DEBAJO de la tabla: la tabla es lo que
-// más se usa aquí.
-function ADondeSeFue({ gastos }) {
-  const total = gastos.reduce((a, g) => a + (parseFloat(g.monto) || 0), 0);
-  if (!total) return null;
-  const porTipo = new Map();
-  gastos.forEach((g) => porTipo.set(g.categoria || "Otros", (porTipo.get(g.categoria || "Otros") || 0) + (parseFloat(g.monto) || 0)));
-  const filas = [...porTipo.entries()].sort((a, b) => b[1] - a[1]);
-  const pct = (m) => {
-    const v = (m / total) * 100;
-    return v > 0 && v < 1 ? "menos de 1%" : `${Math.round(v)}%`;
-  };
-  return (
-    <Seccion id="finanzas-a-donde" titulo="A dónde se fue el dinero" cuenta={filas.length} className="mt-4">
-      <Card className="divide-y divide-border">
-        {filas.map(([tipo, monto]) => (
-          <div key={tipo} className="px-4 py-3">
-            <div className="mb-1 flex items-center justify-between gap-3 text-sm">
-              <span className="text-foreground">{tipo}</span>
-              <span className="flex items-baseline gap-2">
-                <span className="font-semibold text-foreground">{pct(monto)}</span>
-                <span className="w-24 text-right text-xs text-muted-foreground">{money(monto)}</span>
-              </span>
-            </div>
-            <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-              <div className="h-full rounded-full" style={{ width: `${(monto / total) * 100}%`, background: colorCategoria(tipo) }} />
-            </div>
-          </div>
-        ))}
-      </Card>
-      <p className="mt-2 text-xs text-muted-foreground">Porcentaje del total de los gastos de la tabla ({money(total)}), con los mismos filtros.</p>
-    </Seccion>
-  );
-}
-
 // ---------- Reportes · Ventas (propuesta 17 dic 2026) ----------
 // Carlos: "está muy revuelta, déjala en 2 pestañas". Ideas de los ejemplos
 // que mandó: números grandes arriba, una gráfica con el valor escrito en cada
@@ -7959,56 +7929,65 @@ function LogoDominio({ dominio, children }) {
   );
 }
 
-// ---------- Reportes · Dinero (18 dic 2026) ----------
-// Lo que Pepe quiere saber al entrar: cuánto le quedó al negocio este mes y
-// en qué se le va. Mismas reglas que Ventas: "entró" es lo cobrado de los
-// pedidos entregados hasta hoy (el mismo número que Ya pagado en Ventas →
-// Mes), y los gastos cuentan solo hasta hoy: la hipoteca del 28 no se resta
-// el 18. Lo que todavía no pasa va aparte, en "Falta por salir".
-function DineroResumenView({ pedidos, historico, gastos, onVerPorFacturar }) {
+// ---------- Reportes · Dinero (20 dic 2026) ----------
+// Carlos: "solo quiero el resumen", como la tarjeta de Ventas: el total en
+// grande, su barra y dos cuadros. El detalle corto va en una ventana.
+// Arranca del MISMO "Ya pagado" de Ventas → Mes (con anticipos) para que las
+// dos pestañas cuadren; por eso dice "te queda" y no "ganancia": de los
+// anticipos todavía faltan compras. Los gastos son los de TODO el mes, también
+// los fijos que aún no se pagan (Carlos, 20 dic): así hay un solo resultado.
+const montoGasto = (g) => parseFloat(g.monto) || 0;
+const sumaGastos = (l) => l.reduce((s, g) => s + montoGasto(g), 0);
+const conSigno = (n) => `${Math.round(n) < 0 ? "−" : ""}${pesos(Math.abs(n))}`;
+
+// Un gasto del desglose; se toca y enseña en qué se fue, por tipo.
+function RenglonGasto({ nombre, gastos, hoy }) {
+  const [abierto, setAbierto] = useState(false);
+  const total = sumaGastos(gastos);
+  const tipos = [...gastos.reduce((m, g) => {
+    // Lo que todavía no se paga va con su nombre, para que se note.
+    const k = g.fecha > hoy ? `${g.descripcion || g.tienda || g.categoria} · falta pagar` : g.categoria || "Otros";
+    return m.set(k, (m.get(k) || 0) + montoGasto(g));
+  }, new Map())].sort((a, b) => b[1] - a[1]);
+  return (
+    <div className="af-rf-renglon">
+      <button type="button" className="af-rf-linea" aria-expanded={abierto} disabled={!tipos.length} onClick={() => setAbierto((v) => !v)}>
+        <span className="af-rf-nombre">{nombre}{tipos.length > 0 && <ChevronDown size={16} className={cn("shrink-0 text-muted-foreground transition-transform", abierto && "rotate-180")} />}</span>
+        <span className="af-rf-valor af-rf-sale">{total > 0 ? "−" : ""}{pesos(total)}</span>
+      </button>
+      {abierto && (
+        <div className="af-rf-detalle">
+          {tipos.map(([tipo, v]) => <div key={tipo} className="flex justify-between gap-3"><span>{tipo}</span><span className="tabular-nums">{pesos(v)}</span></div>)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function DineroResumenView({ pedidos, historico, gastos }) {
   const hoy = todayISO();
   const mesHoy = hoy.slice(0, 7);
   const [mes, setMes] = useState(mesHoy);
-  const [bolsa, setBolsa] = useState("negocio");
-  const [, mNum] = partesISO(`${mes}-01`);
-  const nombreMes = MESES[mNum - 1];
-  const finMes = `${mes}-${String(diasDelMes(`${mes}-01`)).padStart(2, "0")}`;
+  const [verDesglose, setVerDesglose] = useState(false);
+  const nombreMes = MESES[Number(mes.slice(5, 7)) - 1];
   const enCurso = mes === mesHoy;
-  const corte = enCurso ? hoy : finMes;
-  const monto = (g) => parseFloat(g.monto) || 0;
-  const suma = (l) => l.reduce((s, g) => s + monto(g), 0);
+  const monto = montoGasto, suma = sumaGastos;
 
   // Igual que "Ya pagado" de Ventas → Mes: lo pagado de cada pedido, sin
-  // pasar de su total. Entró + anticipos = Ya pagado de Ventas, al peso.
-  const pagadoDe = (p) => Math.min(cobradoDePedido(p), parseFloat(p.total) || 0);
-  const { entro, anticipos } = useMemo(() => {
-    let app = 0, adelantado = 0;
-    pedidos.forEach((p) => {
-      if (p.estado === "cancelado" || !p.fecha || p.fecha.slice(0, 7) !== mes) return;
-      if (p.fecha <= corte) app += pagadoDe(p); else adelantado += pagadoDe(p);
-    });
-    return { entro: !enCurso && corte < hoy ? Math.max(app, Number(historico?.[mes]) || 0) : app, anticipos: adelantado };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pedidos, historico, mes, corte, enCurso, hoy]);
+  // pasar de su total; en meses cerrados, la libreta si la app va incompleta.
+  const delMesPedidos = pedidos.filter((p) => p.estado !== "cancelado" && p.fecha && p.fecha.slice(0, 7) === mes);
+  const sumaPagado = (l) => l.reduce((s, p) => s + Math.min(cobradoDePedido(p), parseFloat(p.total) || 0), 0);
+  const pagado = enCurso ? sumaPagado(delMesPedidos) : Math.max(sumaPagado(delMesPedidos), Number(historico?.[mes]) || 0);
 
   const delMes = gastos.filter((g) => g.fecha && g.fecha.slice(0, 7) === mes);
-  const hechos = delMes.filter((g) => g.fecha <= hoy);
-  const porSalir = delMes.filter((g) => g.fecha > hoy).sort((a, b) => a.fecha.localeCompare(b.fecha));
-  const negocio = suma(hechos.filter(esDelNegocio));
-  const casa = suma(hechos.filter((g) => !esDelNegocio(g)));
-  const quedo = entro - negocio;
-  const teQueda = quedo - casa;
-  // Julio 2026 tiene solo 2 gastos apuntados: el "quedó" salía de $237 mil.
+  const gNegocio = delMes.filter(esDelNegocio), gCasa = delMes.filter((g) => !esDelNegocio(g));
+  // Cada renglón se redondea ANTES de restar: con centavos, la cuenta que se
+  // ve en pantalla salía con $1 de diferencia.
+  const gastado = Math.round(suma(gNegocio)) + Math.round(suma(gCasa));
+  const queda = Math.round(pagado) - gastado;
   // Los gastos se apuntan completos desde agosto de 2026.
   const hayGastos = mes >= "2026-08" && delMes.length > 0;
 
-  const pendientes = gastos.filter((g) => g.fecha && g.fecha <= hoy && estadoFacturaDe(g) === "pendiente");
-
-  const deLaBolsa = hechos.filter((g) => (bolsa === "negocio" ? esDelNegocio(g) : !esDelNegocio(g)));
-  const totalBolsa = suma(deLaBolsa);
-  const categorias = [...deLaBolsa.reduce((m, g) => m.set(g.categoria || "Otros", (m.get(g.categoria || "Otros") || 0) + monto(g)), new Map())]
-    .map(([nombre, valor]) => ({ nombre, valor })).sort((a, b) => b.valor - a.valor);
-  const mayor = categorias[0]?.valor || 1;
 
   // Compras a meses que siguen vivas: la mensualidad, en qué pago van y
   // cuánto falta. Cada pago ya vive como un gasto con su fecha.
@@ -8032,100 +8011,46 @@ function DineroResumenView({ pedidos, historico, gastos, onVerPorFacturar }) {
         <Button variant="ghost" size="icon" aria-label="Mes anterior" onClick={() => setMes(moverMes(`${mes}-01`, -1).slice(0, 7))}><CircleChevronLeft size={24} /></Button>
         <div className="text-center">
           <div className="font-semibold text-foreground">{nombreMes} {mes.slice(0, 4)}</div>
-          {enCurso && <div className="text-sm text-muted-foreground">va hasta hoy</div>}
+          {enCurso && <div className="text-sm text-muted-foreground">todo el mes</div>}
         </div>
         <Button variant="ghost" size="icon" aria-label="Mes siguiente" disabled={mes >= mesHoy} onClick={() => setMes(moverMes(`${mes}-01`, 1).slice(0, 7))}><CircleChevronRight size={24} /></Button>
       </div>
 
       <Card className="mb-4 p-4">
+        <div className="text-sm text-muted-foreground">Total cobrado</div>
+        <div className="af-vr-grande">{pesos(pagado)}</div>
         {hayGastos ? (
           <>
-            <div className="text-sm text-muted-foreground">Le quedó al negocio{enCurso ? " hasta hoy" : ""}</div>
-            <div className={cn("af-vr-grande", quedo < 0 && "text-pimenton")}>{quedo < 0 ? "−" : ""}{pesos(Math.abs(quedo))}</div>
-            <div className="af-vr-progreso af-vd-progreso"><span style={{ width: `${entro ? Math.min(100, Math.round((negocio / entro) * 100)) : 0}%` }} /></div>
+            <div className="af-vr-progreso"><span style={{ width: `${pagado > 0 ? Math.max(0, Math.min(100, Math.round((queda / pagado) * 100))) : 0}%` }} /></div>
             <div className="grid grid-cols-2 gap-2">
               <div className="af-vr-dato">
-                <span className="text-sm text-muted-foreground">Entró de lo entregado</span>
-                <span className="af-vr-mediano">{pesos(entro)}</span>
+                <span className="flex items-center gap-1 text-sm text-muted-foreground"><span className="af-vr-punto" style={{ background: "hsl(var(--exito))" }} /> {enCurso ? "Te queda" : "Te quedó"}</span>
+                <span className={cn("af-vr-mediano", queda < 0 && "text-pimenton")}>{conSigno(queda)}</span>
               </div>
               <div className="af-vr-dato">
-                <span className="flex items-center gap-1 text-sm text-muted-foreground"><span className="af-vr-punto" style={{ background: "hsl(var(--pimenton))" }} /> Gastos del negocio</span>
-                <span className="af-vr-mediano">−{pesos(negocio)}</span>
+                <span className="flex items-center gap-1 text-sm text-muted-foreground"><span className="af-vr-punto" style={{ background: "hsl(var(--secondary))" }} /> Gastos</span>
+                <span className="af-vr-mediano af-rf-sale">{gastado > 0 ? "−" : ""}{pesos(gastado)}</span>
               </div>
             </div>
-            {anticipos > 0 && (
-              <div className="af-vr-meta">
-                Además ya te dieron <b>{pesos(anticipos)}</b> de anticipos de pedidos que faltan este mes: cuentan el día que se entregan.
-              </div>
-            )}
-            {casa > 0 && (
-              <div className="af-vr-meta">
-                Gastos de la casa: <b>−{pesos(casa)}</b> · te queda <b>{teQueda < 0 ? "−" : ""}{pesos(Math.abs(teQueda))}</b>
-              </div>
-            )}
+            <Button variant="outline" className="mt-3 w-full" onClick={() => setVerDesglose(true)}>Ver desglose</Button>
           </>
         ) : (
-          <>
-            <div className="text-sm text-muted-foreground">Entró en {nombreMes.toLowerCase()}</div>
-            <div className="af-vr-grande">{pesos(entro)}</div>
-            <div className="af-vr-meta">De este mes no hay gastos apuntados (se apuntan completos desde agosto de 2026), así que no se puede saber cuánto quedó.</div>
-          </>
+          <div className="af-vr-meta">{mes < "2026-08" ? "Los gastos se apuntan desde agosto de 2026." : "No hay gastos apuntados en este mes."}</div>
         )}
       </Card>
 
-      {pendientes.length > 0 && (
-        <button type="button" className="af-vd-aviso mb-4" onClick={onVerPorFacturar}>
-          <Receipt size={20} />
-          <span className="min-w-0 flex-1 text-left"><b>{pendientes.length} {pendientes.length === 1 ? "gasto" : "gastos"} por facturar</b> · {pesos(suma(pendientes))}</span>
-          <span className="text-sm font-semibold">Ver</span>
-        </button>
-      )}
-
-      {porSalir.length > 0 && (
-        <Card className="mb-4 p-4">
-          <div className="flex items-baseline justify-between gap-2">
-            <div className="font-semibold text-foreground">Falta por salir este mes</div>
-            <span className="font-semibold tabular-nums">−{pesos(suma(porSalir))}</span>
+      <Dialog open={verDesglose} onOpenChange={setVerDesglose}>
+        <DialogContent className="af-alerta-modal af-rf-modal" overlayClassName="af-modal-overlay-center" aria-label={`Desglose de ${nombreMes}`}>
+          <div className="af-alerta-titulo">{nombreMes} {mes.slice(0, 4)}</div>
+          <div>
+            <div className="af-rf-linea"><span className="af-rf-nombre">Total cobrado</span><span className="af-rf-valor af-rf-entra">{pesos(pagado)}</span></div>
+            <RenglonGasto nombre="Gastos del negocio" gastos={gNegocio} hoy={hoy} />
+            <RenglonGasto nombre="Gastos de la casa" gastos={gCasa} hoy={hoy} />
+            <div className={cn("af-rf-total", queda < 0 && "text-pimenton")}><span>{enCurso ? "Te queda" : "Te quedó"}</span><span>{conSigno(queda)}</span></div>
           </div>
-          <div className="mt-2">
-            {porSalir.map((g) => (
-              <div key={g.id} className="af-vr-fila">
-                <FechaChip iso={g.fecha} />
-                <div className="min-w-0 flex-1">
-                  <div className="truncate font-semibold text-foreground">{g.descripcion || g.tienda || g.categoria}</div>
-                  <div className="text-sm text-muted-foreground">{esDelNegocio(g) ? "Negocio" : "Casa"}{g.meses ? ` · pago ${g.meses.pago} de ${g.meses.de}` : g.esFijo ? " · gasto fijo" : ""}</div>
-                </div>
-                <span className="af-vr-monto af-vr-monto-normal">−{pesos(monto(g))}</span>
-              </div>
-            ))}
-          </div>
-        </Card>
-      )}
-
-      {hechos.length > 0 && (
-        <Card className="mb-4 p-4">
-          <div className="mb-3 flex items-center justify-between gap-2">
-            <div className="font-semibold text-foreground">¿En qué se te va?</div>
-            <Tabs value={bolsa} onValueChange={setBolsa}>
-              <TabsList>
-                <TabsTrigger value="negocio">Negocio</TabsTrigger>
-                <TabsTrigger value="casa">Casa</TabsTrigger>
-              </TabsList>
-            </Tabs>
-          </div>
-          {categorias.length === 0 ? (
-            <div className="text-sm text-muted-foreground">Sin gastos de {bolsa === "negocio" ? "negocio" : "casa"} este mes.</div>
-          ) : categorias.map((c) => (
-            <div key={c.nombre} className="af-vd-barra">
-              <div className="flex items-baseline justify-between gap-2 text-sm">
-                <span className="font-semibold text-foreground">{c.nombre}</span>
-                <span className="tabular-nums"><b className="text-foreground">{pesos(c.valor)}</b> <span className="text-muted-foreground">· {Math.round((c.valor / (totalBolsa || 1)) * 100)}%</span></span>
-              </div>
-              <div className="af-vd-pista"><span style={{ width: `${Math.max(2, Math.round((c.valor / mayor) * 100))}%` }} /></div>
-            </div>
-          ))}
-        </Card>
-      )}
+          <Button className="mt-4 w-full" onClick={() => setVerDesglose(false)}>Listo</Button>
+        </DialogContent>
+      </Dialog>
 
       {aMeses.length > 0 && (
         <Card className="mb-4 p-4">
@@ -8151,9 +8076,51 @@ function DineroResumenView({ pedidos, historico, gastos, onVerPorFacturar }) {
           </div>
         </Card>
       )}
-
-      <div className="af-vr-seccion">Gastos</div>
     </div>
+  );
+}
+
+// ---------- Reportes · Dinero: lo que falta facturar (20 dic 2026) ----------
+// Solo un botón chico junto a la lista de gastos, que abre la ventana
+// (Carlos, 20 dic: nada de tarjeta grande).
+// Cuenta los gastos de todos los años: un ticket del 28 de diciembre sigue
+// pendiente en enero. Primero los que vencen antes y al final los vencidos.
+// Cuentan las DOS bolsas: uno de la casa también puede llevar factura. Para
+// decir que algo NO se factura está su propia opción.
+function FacturasPendientes({ gastos, onAbrir }) {
+  const [ver, setVer] = useState(false);
+  const hoy = todayISO();
+  const hechos = gastos.filter((g) => g.fecha && g.fecha <= hoy);
+  const orden = (q) => (q == null ? 9000 : q < 0 ? 9999 : q);
+  const faltan = hechos.filter((g) => estadoFacturaDe(g) === "pendiente").map((g) => ({ g, quedan: diasParaFacturar(g) }))
+    .sort((a, b) => orden(a.quedan) - orden(b.quedan) || b.g.fecha.localeCompare(a.g.fecha));
+  if (!faltan.length) return null;
+  const total = sumaGastos(faltan.map((x) => x.g));
+  const plazo = (q) => (q == null ? "" : q < 0 ? "Ya venció" : q === 0 ? "Vence hoy" : q === 1 ? "Vence mañana" : `Vence en ${q} días`);
+  return (
+    <>
+      <Button variant="outline" size="sm" onClick={() => setVer(true)}><Receipt className="!size-4" /> {faltan.length} por facturar</Button>
+
+      <Dialog open={ver} onOpenChange={setVer}>
+        <DialogContent className="af-alerta-modal af-rf-modal" overlayClassName="af-modal-overlay-center" aria-label="Gastos por facturar">
+          <div className="af-alerta-titulo">{faltan.length} por facturar · {pesos(total)}</div>
+          <div className="af-rf-lista">
+            {faltan.map(({ g, quedan }) => (
+              // Primero se cierra esta ventana: dos encimadas se pelean el toque en el iPhone.
+              <button key={g.id} type="button" className="af-vr-fila w-full text-left" onClick={() => { setVer(false); setTimeout(() => onAbrir(g.id), 300); }}>
+                <span className="af-gasto-icono af-vd-ico"><LogoTienda tienda={g.tienda}><Receipt /></LogoTienda></span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-semibold text-foreground">{g.tienda || g.descripcion || g.categoria}</span>
+                  <span className={cn("block text-sm text-muted-foreground", quedan != null && quedan <= 7 && "af-rf-sale")}>{fmtDiaCorto(g.fecha)}{plazo(quedan) && ` · ${plazo(quedan)}`}</span>
+                </span>
+                <span className="af-vr-monto af-vr-monto-normal">{pesos(montoGasto(g))}</span>
+              </button>
+            ))}
+          </div>
+          <Button className="mt-4 w-full" onClick={() => setVer(false)}>Listo</Button>
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }
 
@@ -8202,7 +8169,10 @@ function ReportesView({ onRecordado, pedirGasto = 0, pedidos, historico, onGuard
   const [draftFijo, setDraftFijo] = useState(null);
   // Lo ya generado en esta sesión, para no repetirlo mientras la nube confirma.
   const yaGeneradosEnEstaSesion = useRef(new Set());
-  const [nuevoGasto, setNuevoGasto] = useState({ fecha: todayISO(), categoria: CATEGORIAS_GASTO[0], descripcion: "", monto: 0 });
+  const [nuevoGasto, setNuevoGasto] = useState({ fecha: todayISO(), categoria: "", descripcion: "", monto: 0 });
+  const [eligiendoSueldo, setEligiendoSueldo] = useState(false);
+  const [otraPersona, setOtraPersona] = useState("");
+  const [masOpciones, setMasOpciones] = useState(false);
   const [subiendoTicket, setSubiendoTicket] = useState(false);
   const [leyendoTicket, setLeyendoTicket] = useState(false);
   const turnoTicket = useRef(0);
@@ -8214,7 +8184,6 @@ function ReportesView({ onRecordado, pedirGasto = 0, pedidos, historico, onGuard
   const [abrirGasto, setAbrirGasto] = useState(false);
   // Desde el botón flotante "+ Nuevo gasto": a Finanzas, con el formulario
   // abierto y a la vista.
-  const formGastoRef = useRef(null);
   // Reportes se desmonta al salir y `pedirGasto` se queda arriba de 0: sin
   // esto, cada vez que entraban a Reportes caían en Dinero con el formulario
   // abierto. Se atiende cada toque una sola vez.
@@ -8223,7 +8192,6 @@ function ReportesView({ onRecordado, pedirGasto = 0, pedidos, historico, onGuard
     pedirGastoAtendido = pedirGasto;
     setTab("finanzas");
     setAbrirGasto(true);
-    setTimeout(() => formGastoRef.current?.scrollIntoView({ block: "start", behavior: "smooth" }), 150);
   }, [pedirGasto]);
   const [abrirFijos, setAbrirFijos] = useState(false);
   const [abrirFiltros, setAbrirFiltros] = useState(false);
@@ -8546,33 +8514,6 @@ function ReportesView({ onRecordado, pedirGasto = 0, pedidos, historico, onGuard
   // Se ordenan por lo que está por vencer, no por fecha de compra: lo urgente
   // es lo que pierde el plazo, y un ticket vencido ya no se puede deducir.
 
-  // Lo que el aviso del encabezado cuenta tiene que ser EXACTAMENTE lo mismo
-  // que sale al picarle, o el número de arriba y la lista de abajo se
-  // contradicen. Por eso usa el mismo criterio que el filtro: compras del
-  // negocio, de este año, que nadie ha marcado ni como facturadas ni como
-  // "no se factura". El plazo que corre sale aparte, de las tiendas que sí
-  // tienen portal.
-  // Se cuentan las DOS bolsas, no solo la del negocio. Que un gasto salga del
-  // dinero de la casa no quiere decir que no haya que pedir su factura: si
-  // quedó en "Falta facturar" es porque alguien la quiere. Contando solo los
-  // del negocio, uno de $8,544.50 marcado como de casa no aparecía por ningún
-  // lado y el aviso decía que faltaba uno cuando faltaban cuatro. Para decir
-  // que algo NO se factura ya está su propia opción, que es la que lo saca de
-  // esta cuenta.
-  // De todos los años (un ticket del 28 dic sigue pendiente en enero) y sin
-  // los pagos a meses que todavía no llegan.
-  const pendientesFactura = gastos.filter((g) => g.fecha && g.fecha <= todayISO() && estadoFacturaDe(g) === "pendiente");
-  const totalPorFacturar = sumar(pendientesFactura);
-  // El plazo que se avisa tiene que salir de ESTOS mismos gastos. Antes venía
-  // de otra lista —todos los años, y solo las tiendas con portal— así que el
-  // aviso podía decir "una ya se venció" de un gasto que ni siquiera estaba
-  // contado en el número de al lado.
-  const pendienteMasUrgente = pendientesFactura
-    .map((g) => ({ ...g, quedan: diasParaFacturar(g) }))
-    .filter((g) => g.quedan != null)
-    .sort((a, b) => a.quedan - b.quedan)[0];
-
-
   // Las tiendas que de verdad tienen gastos, para poder filtrar por una sin
   // adivinar cómo se escribió. Llevan al lado lo que se lleva gastado en cada
   // una: eso es lo que hace que valga la pena elegir aquí y no en el buscador.
@@ -8827,6 +8768,7 @@ function ReportesView({ onRecordado, pedirGasto = 0, pedidos, historico, onGuard
     setDraftFijo(null);
   };
 
+  const [fijoAQuitar, setFijoAQuitar] = useState(null);
   const quitarFijo = (fijoId) =>
     onGuardarConfig({ ...config, gastosFijos: (config?.gastosFijos || []).filter((f) => f.id !== fijoId) });
 
@@ -8939,7 +8881,14 @@ function ReportesView({ onRecordado, pedirGasto = 0, pedidos, historico, onGuard
     // tickets seguidos uno se queda con la duda de cuál sí entró. (Si el
     // guardado en la nube falla, `persist` avisa aparte con su error.)
     showToast(g.meses ? `Guardado a ${g.meses.de} meses · ${money(g.monto)} al mes` : `Gasto guardado · ${money(g.monto)}`);
-    setNuevoGasto({ fecha: todayISO(), categoria: CATEGORIAS_GASTO[0], descripcion: "", monto: 0, tienda: "", ticket: null, folio: null, folio2: null, ambito: "negocio" });
+    // La lista se abre en "Negocio": uno de la casa se guardaba pero no se
+    // veía y parecía perdido.
+    if (filtroAmbito !== "todos" && ambitoDe(g) !== filtroAmbito) setFiltroAmbito("todos");
+    limpiarGastoNuevo();
+  };
+  const limpiarGastoNuevo = () => {
+    setMasOpciones(false);
+    setNuevoGasto({ fecha: todayISO(), categoria: "", descripcion: "", monto: 0, tienda: "", ticket: null, folio: null, folio2: null, ambito: "negocio" });
     turnoTicket.current += 1;
     setLeyendoTicket(false);
     setVistaTicket(null);
@@ -8950,6 +8899,9 @@ function ReportesView({ onRecordado, pedirGasto = 0, pedidos, historico, onGuard
   };
 
   const agregarGasto = () => {
+    // Sin tipo por omisión: antes todo lo que nadie cambiaba caía en
+    // "Ingredientes" (la luz, el veterinario, un sueldo). 20 dic 2026.
+    if (!nuevoGasto.categoria) { showToast("Escoge de qué es el gasto.", "error"); return; }
     if (!nuevoGasto.monto || nuevoGasto.monto <= 0) { showToast("Falta el monto del gasto.", "error"); return; }
     const g = {
       id: uid(),
@@ -9211,6 +9163,42 @@ function ReportesView({ onRecordado, pedirGasto = 0, pedidos, historico, onGuard
 
   // Los tipos que se inventaron, aparte de los seis de siempre.
   const categoriasPropias = categoriasEnUso.filter((c) => !CATEGORIAS_GASTO.includes(c));
+  // A quién se le paga sueldo: salen de los pagos de los últimos 45 días, así
+  // quien ya no trabaja desaparece solo. "Martha" y "Marta" son la misma.
+  const personasSueldo = (() => {
+    const desde = moverFechaISO(todayISO(), -45);
+    const m = new Map();
+    const limpio = (d) => conMayusculaInicial(d.replace(/^sueldo\s+(de\s+)?/i, "").replace(/^martha$/i, "marta"));
+    gastos.filter((g) => g.categoria === "Sueldos" && g.descripcion && g.fecha >= desde && g.fecha <= todayISO())
+      .sort((a, b) => b.fecha.localeCompare(a.fecha))
+      .forEach((g) => {
+        const nombre = limpio(g.descripcion);
+        if (nombre && !/^sueldos?$/i.test(nombre) && !m.has(nombre)) m.set(nombre, g);
+      });
+    // Quien tiene sueldo fijo sale siempre, aunque no haya pago reciente.
+    (config?.gastosFijos || []).filter((f) => f.categoria === "Sueldos" && f.descripcion).forEach((f) => {
+      const nombre = limpio(f.descripcion);
+      if (nombre && !m.has(nombre)) m.set(nombre, { monto: f.monto, fecha: null });
+    });
+    return [...m.entries()].map(([nombre, g]) => ({ nombre, monto: g.monto, fecha: g.fecha }));
+  })();
+  const esSueldoNuevo = nuevoGasto.categoria === "Sueldos";
+  const elegirTipo = (c) => {
+    if (c === "Sueldos") { setOtraPersona(""); setEligiendoSueldo(true); return; }
+    setNuevoGasto((prev) => ({ ...prev, categoria: c, descripcion: prev.categoria === "Sueldos" ? "" : prev.descripcion }));
+  };
+  const elegirPersona = (nombre) => {
+    if (!nombre.trim()) return;
+    setTiendaOtra(false);
+    // Un sueldo no lleva ticket: si se había tomado foto, se suelta (y se
+    // ignora lo que todavía se esté leyendo).
+    turnoTicket.current += 1;
+    setLeyendoTicket(false);
+    setVistaTicket(null);
+    setErrorTicket(false);
+    setNuevoGasto((prev) => ({ ...prev, ticket: null, folio: null, folio2: null, categoria: "Sueldos", descripcion: `Sueldo ${nombre.trim()}`, tienda: "", ambito: "negocio", meses: 1, mesesOtro: false }));
+    setEligiendoSueldo(false);
+  };
   // Cuántos gastos usa cada tipo: los que no usa nadie se pueden quitar.
   const gastosPorCategoria = {};
   gastos.forEach((g) => { gastosPorCategoria[g.categoria] = (gastosPorCategoria[g.categoria] || 0) + 1; });
@@ -9501,7 +9489,7 @@ function ReportesView({ onRecordado, pedirGasto = 0, pedidos, historico, onGuard
     let ruta = null;
     try {
       ruta = await subirTicket(archivo);
-      setNuevoGasto((prev) => ({ ...prev, ticket: ruta }));
+      if (turno === turnoTicket.current) setNuevoGasto((prev) => ({ ...prev, ticket: ruta }));
     } catch (err) {
       setErrorTicket(true);
       showToast("No se pudo guardar la foto: " + (err.message || ""), "error");
@@ -9522,7 +9510,7 @@ function ReportesView({ onRecordado, pedirGasto = 0, pedidos, historico, onGuard
           tienda: (leido.tienda && nombreDeTienda(leido.tienda)) || prev.tienda,
           fecha: leido.fecha || prev.fecha,
           monto: leido.total > 0 ? leido.total : prev.monto,
-          categoria: categoriaDeTienda(leido.tienda) || prev.categoria,
+          categoria: prev.categoria || categoriaDeTienda(leido.tienda) || "",
           folio: limpiarFolio(leido.folio) || prev.folio,
           folio2: limpiarFolio(leido.folio2) || prev.folio2,
         }));
@@ -9550,30 +9538,6 @@ function ReportesView({ onRecordado, pedirGasto = 0, pedidos, historico, onGuard
     if (turno === turnoTicket.current) setLeyendoTicket(false);
   };
 
-  // Aviso de lo que falta facturar y los meses: a la vista en iPad y compu;
-  // en el celular viven en la hoja de Filtros (llenaban la pantalla).
-  const avisoFacturarJSX = (
-    <>
-          {pendientesFactura.length > 0 && (
-            <button
-              className="af-aviso-facturar"
-              onClick={() => { limpiarFiltros(); setFiltroFactura("pendiente"); setFiltroAmbito("todos"); setMesGasto("todos"); }}
-            >
-              <Receipt size={14} />
-              {pendientesFactura.length} por facturar · {money(totalPorFacturar)}
-              {pendienteMasUrgente && pendienteMasUrgente.quedan <= 7 && (
-                <span className="af-aviso-urgente">
-                  {pendienteMasUrgente.quedan < 0
-                    ? "una ya se venció"
-                    : pendienteMasUrgente.quedan === 0
-                    ? "una vence hoy"
-                    : `una vence en ${pendienteMasUrgente.quedan} días`}
-                </span>
-              )}
-            </button>
-          )}
-    </>
-  );
   const mesesGastoJSX = (
           <div className="af-mes-pills">
             <button
@@ -9667,14 +9631,14 @@ function ReportesView({ onRecordado, pedirGasto = 0, pedidos, historico, onGuard
           </div>
   );
   // Ícono de cada gasto en la lista del celular, según su tipo.
-  const iconoGasto = (g) => {
-    if (!esDelNegocio(g)) return <HeartHandshake />;
-    const c = g.categoria;
+  const iconoGasto = (g) => (esDelNegocio(g) ? iconoTipo(g.categoria) : <HeartHandshake />);
+  const iconoTipo = (c) => {
     if (c === "Ingredientes") return <ShoppingBasket />;
     if (c === "Sueldos") return <Users />;
     if (c === "Renta") return <House />;
     if (c === "Transporte") return <Truck />;
     if (c === "Servicios") return <Zap />;
+    if (c === "Desechables") return <Package />;
     return <Receipt />;
   };
   const gastoAbierto = gastoAbiertoId ? gastos.find((x) => x.id === gastoAbiertoId) : null;
@@ -10370,12 +10334,15 @@ function ReportesView({ onRecordado, pedirGasto = 0, pedidos, historico, onGuard
 
       {tab === "finanzas" && (
       <div>
-        <DineroResumenView pedidos={pedidos} historico={historico} gastos={gastos}
-          onVerPorFacturar={() => { limpiarFiltros(); setFiltroFactura("pendiente"); setFiltroAmbito("todos"); setMesGasto("todos"); setFiltrosAbiertos(true); }} />
-        <div className="af-year-switch">
-          <Button variant="ghost" size="icon-sm" onClick={() => setAnio(anio - 1)}><CircleChevronLeft size={20} /></Button>
-          <span className="af-year-label">{anio}</span>
-          <Button variant="ghost" size="icon-sm" onClick={() => setAnio(anio + 1)}><CircleChevronRight size={20} /></Button>
+        <DineroResumenView pedidos={pedidos} historico={historico} gastos={gastos} />
+        <Card className="af-gastos-cuadro mb-5 p-4">
+        <div className="flex items-center justify-between gap-3">
+          <div className="font-semibold text-foreground">Gastos</div>
+          <div className="af-year-switch" style={{ marginBottom: 0 }}>
+            <Button variant="ghost" size="icon-sm" onClick={() => setAnio(anio - 1)}><CircleChevronLeft size={20} /></Button>
+            <span className="af-year-label">{anio}</span>
+            <Button variant="ghost" size="icon-sm" onClick={() => setAnio(anio + 1)}><CircleChevronRight size={20} /></Button>
+          </div>
         </div>
 
         {/* Aquí iba un resumen del año —Entró / Salió / Quedó, con una barra
@@ -10404,30 +10371,83 @@ function ReportesView({ onRecordado, pedirGasto = 0, pedidos, historico, onGuard
           <div className="flex min-w-0 items-center gap-1">
             <Button variant="outline" className="relative" onClick={() => setFiltrosAbiertos(true)}>
               <SlidersHorizontal /> {mesGasto === "todos" ? "Todo el año" : MESES[mesGasto]}{filtrosSinMes > 0 ? ` · ${filtrosSinMes}` : ""}
-              {/* Puntito rojo si una factura ya venció o vence pronto: el
-                  aviso completo está adentro. */}
-              {pendienteMasUrgente && pendienteMasUrgente.quedan <= 7 && <span className="af-punto-aviso" aria-label="Hay una factura por vencer" />}
             </Button>
             {cuantosFiltros > 0 && (
               <Button variant="ghost" size="icon" aria-label="Quitar filtros" onClick={limpiarFiltros}><CircleX /></Button>
             )}
           </div>
-          <Button variant={abrirGasto ? "outline" : "exito"} onClick={() => setAbrirGasto((v) => !v)}>
-            {abrirGasto ? <><CircleX /> Cerrar</> : <><CirclePlus /> Agregar gasto</>}
-          </Button>
+          <Button variant="exito" onClick={() => setAbrirGasto(true)}><CirclePlus /> Agregar gasto</Button>
         </div>
 
-        {abrirGasto && (
-        <Card ref={formGastoRef} className="p-4 mb-5 af-form-gasto">
+        {/* En ventana (Carlos, 20 dic 2026): abierto en la página empujaba todo
+            hacia abajo. Va por pasos: de qué es → (para quién, si es sueldo) →
+            lo demás. Cerrarla no borra lo que ya se había puesto. */}
+        <Dialog open={abrirGasto} onOpenChange={(abierto) => { setAbrirGasto(abierto); if (!abierto) setEligiendoSueldo(false); }}>
+          <DialogContent className="af-editar-modal af-form-gasto" overlayClassName="af-modal-overlay-center" titulo="Agregar gasto">
+          <div className="mb-4 flex items-center justify-between gap-3">
+            <div className="af-alerta-titulo" style={{ marginBottom: 0 }}>{eligiendoSueldo ? "¿Para quién es?" : "Agregar gasto"}</div>
+            <Button variant="ghost" size="icon-sm" aria-label="Cerrar" onClick={() => { setAbrirGasto(false); setEligiendoSueldo(false); }}><CircleX size={20} /></Button>
+          </div>
+          {eligiendoSueldo ? (
+            <div>
+              {personasSueldo.length === 0 && <p className="text-sm text-muted-foreground">Aquí van a salir las personas a las que ya les has pagado. Por ahora escribe el nombre.</p>}
+              {personasSueldo.map((x) => (
+                <button key={x.nombre} type="button" className="af-vr-fila w-full text-left" onClick={() => elegirPersona(x.nombre)}>
+                  <span className="min-w-0 flex-1">
+                    <span className="block font-semibold text-foreground">{x.nombre}</span>
+                    <span className="block text-sm text-muted-foreground">{x.fecha ? "Último" : "Cada mes"}: {pesos(parseFloat(x.monto) || 0)}{x.fecha ? ` · ${fmtDiaCorto(x.fecha)}` : ""}</span>
+                  </span>
+                  <CircleChevronRight size={20} className="text-muted-foreground" />
+                </button>
+              ))}
+              <form className="mt-4 flex gap-2" onSubmit={(e) => { e.preventDefault(); e.stopPropagation(); elegirPersona(conMayusculaInicial(otraPersona)); }}>
+                <Input className="flex-1" placeholder="Otra persona" aria-label="Nombre de otra persona" value={otraPersona} onChange={(e) => setOtraPersona(e.target.value)} />
+                <Button type="submit" variant="outline" disabled={!otraPersona.trim()}>Elegir</Button>
+              </form>
+              <Button variant="link" size="auto" className="mt-4" onClick={() => setEligiendoSueldo(false)}>Volver</Button>
+            </div>
+          ) : (
           <FieldGroup className="gap-5">
-          {/* Capturar un gasto es contestar tres cosas: cuánto, dónde y el
-              ticket. Lo demás tiene una respuesta buena por omisión (hoy, del
-              negocio, la categoría de esa tienda) y vive en "Más detalles".
-              Antes eran siete campos para apuntar una compra de $200. */}
-          {/* La foto del ticket ya no es un cuadro aparte en medio del
-              formulario: es la camarita DENTRO del monto (InputGroup de
-              shadcn). Si no se usa, casi ni se nota; al subirla se vuelve la
-              miniatura y la app lee tienda, fecha y monto solos. */}
+          {/* "¿De qué es?" va primero y sin nada elegido. Al escoger, los
+              botones se recogen y sale solo lo que ese tipo necesita. */}
+          <Field>
+            <FieldLabel>¿De qué es?</FieldLabel>
+            {nuevoGasto.categoria ? (
+              <Button variant="outline" className="w-full justify-between" onClick={() => setNuevoGasto((prev) => ({ ...prev, categoria: "", descripcion: prev.categoria === "Sueldos" ? "" : prev.descripcion }))}>
+                <span className="flex items-center gap-2 font-semibold">{iconoTipo(nuevoGasto.categoria)} {nuevoGasto.categoria}</span>
+                <span className="text-muted-foreground">Cambiar</span>
+              </Button>
+            ) : (
+            <div className="af-tipos">
+              {categoriasEnUso.map((c) => (
+                <button key={c} type="button" className="af-tipo" onClick={() => elegirTipo(c)}>
+                  {iconoTipo(c)}
+                  <span>{c}</span>
+                </button>
+              ))}
+            </div>
+            )}
+          </Field>
+
+          {!nuevoGasto.categoria && !vistaTicket && (
+            <Button asChild variant="outline" className="w-full">
+              <label className="cursor-pointer"><Camera /> Tengo el ticket, tomar foto
+                <input type="file" accept="image/*" className="hidden" onChange={alElegirTicket} />
+              </label>
+            </Button>
+          )}
+
+          {(nuevoGasto.categoria || vistaTicket) && (
+          <>
+          {esSueldoNuevo && (
+            <Field>
+              <FieldLabel>¿Para quién?</FieldLabel>
+              <Button variant="outline" className="w-full justify-between" onClick={() => elegirTipo("Sueldos")}>
+                <span className="font-semibold">{nuevoGasto.descripcion.replace(/^Sueldo /, "")}</span>
+                <span className="text-muted-foreground">Cambiar</span>
+              </Button>
+            </Field>
+          )}
           <Field>
             <FieldLabel htmlFor="gasto-monto">¿Cuánto fue?</FieldLabel>
             <InputGroup className="h-12">
@@ -10437,10 +10457,10 @@ function ReportesView({ onRecordado, pedirGasto = 0, pedidos, historico, onGuard
                 data-slot="input-group-control"
                 value={nuevoGasto.monto}
                 min={0}
-                className={cn(inputGroupControlClases, "af-monto-grande h-full text-left")}
+                className={cn(inputGroupControlClases, "af-monto-grande !min-w-0 !flex-1 h-full text-left")}
                 onChange={(v) => setNuevoGasto({ ...nuevoGasto, monto: v })}
               />
-              <InputGroupAddon align="inline-end">
+              {!esSueldoNuevo && <InputGroupAddon align="inline-end">
                 {subiendoTicket || leyendoTicket ? (
                   <span className="flex size-9 items-center justify-center" aria-label={subiendoTicket ? "Subiendo foto" : "Leyendo el ticket"}>
                     <LoaderCircle className="size-5 animate-spin" />
@@ -10469,7 +10489,7 @@ function ReportesView({ onRecordado, pedirGasto = 0, pedidos, historico, onGuard
                     </label>
                   </InputGroupButton>
                 )}
-              </InputGroupAddon>
+              </InputGroupAddon>}
             </InputGroup>
             {/* Solo se dice algo cuando hay foto: sin foto, nada que leer. */}
             {(subiendoTicket || leyendoTicket || nuevoGasto.ticket || errorTicket) && (
@@ -10479,6 +10499,8 @@ function ReportesView({ onRecordado, pedirGasto = 0, pedidos, historico, onGuard
             )}
           </Field>
 
+          {!esSueldoNuevo && (
+          <>
           <Field>
             <FieldLabel>¿En qué tienda?</FieldLabel>
             {/* Lista en vez de campo libre: se elige de las que ya se han
@@ -10511,7 +10533,7 @@ function ReportesView({ onRecordado, pedirGasto = 0, pedidos, historico, onGuard
                     // tener que abrir "Más detalles" en el caso de siempre.
                     const tienda = e.target.value;
                     const sugerida = categoriaDeTienda(tienda);
-                    setNuevoGasto({ ...nuevoGasto, tienda, categoria: sugerida || nuevoGasto.categoria });
+                    setNuevoGasto({ ...nuevoGasto, tienda, categoria: nuevoGasto.categoria || sugerida || "" });
                   }
                 }}
               >
@@ -10525,10 +10547,30 @@ function ReportesView({ onRecordado, pedirGasto = 0, pedidos, historico, onGuard
             )}
           </Field>
 
-
-          {/* Todo se ve desde el principio. Antes la mitad vivía detrás de
-              "Más detalles" y había que descubrirla; en una pantalla ancha
-              caben los seis campos sin que estorben. */}
+          {(masOpciones || (!nuevoGasto.tienda && !tiendaOtra)) && (
+          <Field>
+            <FieldLabel>¿Qué fue? (opcional)</FieldLabel>
+            {/* Ofrece los nombres ya usados: así "Chedraui" se escribe igual
+                todas las veces y no acaba escrito de tres formas distintas. */}
+            <CampoConSugerencias
+              value={nuevoGasto.descripcion}
+              placeholder="Ej. Camarón, gasolina…"
+              sugerencias={nombresUsados}
+              onChange={(descripcion) => setNuevoGasto({ ...nuevoGasto, descripcion })}
+              onBlur={() => {
+                // Al salir del campo, si lo escrito es el mismo nombre que uno
+                // ya usado (aunque sea con otra ortografía), se deja el que ya
+                // existía para que en los reportes cuenten como uno solo.
+                const escrito = normalizarNombreGasto(nuevoGasto.descripcion);
+                if (!escrito) return;
+                const igual = nombresUsados.find((n) => normalizarNombreGasto(n) === escrito);
+                if (igual && igual !== nuevoGasto.descripcion) {
+                  setNuevoGasto((prev) => ({ ...prev, descripcion: igual }));
+                }
+              }}
+            />
+          </Field>
+          )}
           <Field>
             <FieldLabel>¿De dónde sale?</FieldLabel>
             <div className="af-ambito-switch">
@@ -10543,15 +10585,14 @@ function ReportesView({ onRecordado, pedirGasto = 0, pedidos, historico, onGuard
               ))}
             </div>
           </Field>
-          {/* La foto va arriba, siempre visible y sin depender de qué tienda
-              se eligió. Antes solo aparecía después de elegir una tienda que
-              factura, y Pepe no la encontraba: el paso natural es llegar con
-              el ticket en la mano y retratarlo antes de teclear nada. */}
+          </>
+          )}
           <Field>
             <FieldLabel>Fecha</FieldLabel>
             <DatePicker value={nuevoGasto.fecha} onChange={(e) => setNuevoGasto({ ...nuevoGasto, fecha: e.target.value })} />
           </Field>
-          {/* Solo el administrador: a los demás una opción más los confunde. */}
+          {!esSueldoNuevo && (masOpciones ? (
+          <>
           {esAdmin && (
             <Field>
               <FieldLabel>¿A meses?</FieldLabel>
@@ -10591,57 +10632,23 @@ function ReportesView({ onRecordado, pedirGasto = 0, pedidos, historico, onGuard
               )}
             </Field>
           )}
-          <Field>
-            <FieldLabel>Categoría</FieldLabel>
-            <Combobox
-             
-              value={nuevoGasto.categoria}
-              onChange={(e) => {
-                if (e.target.value === "__nueva__") agregarCategoria();
-                else setNuevoGasto({ ...nuevoGasto, categoria: e.target.value });
-              }}
-            >
-              {categoriasEnUso.map((c) => <option key={c} value={c}>{c}</option>)}
-              {/* Inventar tipos es solo del administrador: si cada quien puede,
-                  la lista se llena de cosas que no van y ya no se entiende. */}
-              {esAdmin && <option value="__nueva__">Otro tipo…</option>}
-            </Combobox>
-            {/* Aquí, junto a la categoría: antes era un botón "Tipos" con bote
-                de basura entre los filtros y no se entendía qué hacía. Solo se
-                pueden quitar los que no tienen gastos. */}
-            {esAdmin && categoriasPropias.length > 0 && (
-              <Button variant="link" size="auto" className="!w-fit text-xs text-muted-foreground" onClick={() => setBorrandoTipos(true)}>
-                Quitar categorías que ya no uso
-              </Button>
-            )}
-          </Field>
-          <Field>
-            <FieldLabel>Descripción (opcional)</FieldLabel>
-            {/* Ofrece los nombres ya usados: así "Chedraui" se escribe igual
-                todas las veces y no acaba escrito de tres formas distintas. */}
-            <CampoConSugerencias
-              value={nuevoGasto.descripcion}
-              placeholder="Ej. Camarón, gasolina…"
-              sugerencias={nombresUsados}
-              onChange={(descripcion) => setNuevoGasto({ ...nuevoGasto, descripcion })}
-              onBlur={() => {
-                // Al salir del campo, si lo escrito es el mismo nombre que uno
-                // ya usado (aunque sea con otra ortografía), se deja el que ya
-                // existía para que en los reportes cuenten como uno solo.
-                const escrito = normalizarNombreGasto(nuevoGasto.descripcion);
-                if (!escrito) return;
-                const igual = nombresUsados.find((n) => normalizarNombreGasto(n) === escrito);
-                if (igual && igual !== nuevoGasto.descripcion) {
-                  setNuevoGasto((prev) => ({ ...prev, descripcion: igual }));
-                }
-              }}
-            />
-          </Field>
-
+          {esAdmin && (
+            <div className="flex flex-wrap gap-4">
+              <Button variant="link" size="auto" onClick={agregarCategoria}>Crear otro tipo de gasto</Button>
+              {categoriasPropias.length > 0 && <Button variant="link" size="auto" onClick={() => setBorrandoTipos(true)}>Quitar tipos que ya no uso</Button>}
+            </div>
+          )}
+          </>
+          ) : (esAdmin || nuevoGasto.tienda) && (
+            <Button variant="link" size="auto" className="!w-fit" onClick={() => setMasOpciones(true)}>{esAdmin ? "Más opciones: a meses, otro tipo…" : "Agregar una descripción"}</Button>
+          ))}
           <Button className="af-gasto-guardar w-full" onClick={agregarGasto} disabled={subiendoTicket || (nuevoGasto.mesesOtro && !(nuevoGasto.meses > 1))}>{subiendoTicket ? "Subiendo la foto…" : "Agregar gasto"}</Button>
-                  </FieldGroup>
-        </Card>
-        )}
+          </>
+          )}
+          </FieldGroup>
+          )}
+          </DialogContent>
+        </Dialog>
 
         {/* El mes se elige aquí arriba, como pestañas. Antes había que abrir
             y cerrar cada mes en la lista para encontrar algo; ahora se pica
@@ -10654,7 +10661,6 @@ function ReportesView({ onRecordado, pedirGasto = 0, pedidos, historico, onGuard
                 <DrawerDescription>{gastosFiltrados.length} {gastosFiltrados.length === 1 ? "gasto" : "gastos"} · {money(totalFiltrado)}</DrawerDescription>
               </DrawerHeader>
               <div className="af-filtros-hoja flex min-h-0 flex-col gap-4 overflow-y-auto px-4 pb-2 pt-1">
-                <div onClick={(e) => { if (e.target.closest("button")) setFiltrosAbiertos(false); }}>{avisoFacturarJSX}</div>
                 {mesesGastoJSX}
                 {filtrosGastoJSX}
               </div>
@@ -10665,8 +10671,11 @@ function ReportesView({ onRecordado, pedirGasto = 0, pedidos, historico, onGuard
           </DrawerContent>
         </Drawer>
 
-        <div className="af-filtros-resultado mb-2">
+        <div className="mb-2 flex items-center justify-between gap-3">
+          <div className="af-filtros-resultado mb-2">
           {gastosFiltrados.length} {gastosFiltrados.length === 1 ? "gasto" : "gastos"} · <strong>{money(totalFiltrado)}</strong>
+        </div>
+          <FacturasPendientes gastos={gastos} onAbrir={setGastoAbiertoId} />
         </div>
 
         {/* Nombres escritos de varias formas. Se avisa, pero se junta solo si
@@ -10771,8 +10780,7 @@ function ReportesView({ onRecordado, pedirGasto = 0, pedidos, historico, onGuard
           </ItemGroup>
           </>
         )}
-
-        <ADondeSeFue gastos={gastosFiltrados} />
+        </Card>
 
         {esAdmin && (
         <>
@@ -10844,7 +10852,7 @@ function ReportesView({ onRecordado, pedirGasto = 0, pedidos, historico, onGuard
                       >
                         <SquarePen size={16} />
                       </Button>
-                      <Button variant="ghost" size="icon-sm" title="Quitar" onClick={() => quitarFijo(f.id)}>
+                      <Button variant="ghost" size="icon-sm" title="Quitar" onClick={() => setFijoAQuitar(f)}>
                         <Trash size={16} />
                       </Button>
                     </div>
@@ -11356,6 +11364,23 @@ function ReportesView({ onRecordado, pedirGasto = 0, pedidos, historico, onGuard
           </Dialog>
         )}
 
+        {fijoAQuitar && (
+          <AlertDialog open onOpenChange={(abierto) => { if (!abierto) setFijoAQuitar(null); }}>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>¿Quitar este gasto fijo?</AlertDialogTitle>
+                <AlertDialogDescription>
+                  <strong className="text-foreground">{fijoAQuitar.nombre || fijoAQuitar.descripcion || fijoAQuitar.categoria}</strong> ya no se apuntará cada mes. Lo que ya está apuntado se queda.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>Cancelar</AlertDialogCancel>
+                <AlertDialogAction onClick={() => { quitarFijo(fijoAQuitar.id); setFijoAQuitar(null); }}>Quitar</AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+        )}
+
         {/* Aviso antes de guardar algo que parece ya estar apuntado. */}
         {posibleDuplicado && (
           <AlertDialog open onOpenChange={(abierto) => { if (!abierto) setPosibleDuplicado(null); }}>
@@ -11377,7 +11402,7 @@ function ReportesView({ onRecordado, pedirGasto = 0, pedidos, historico, onGuard
                 ))}
               </div>
               <AlertDialogFooter>
-                <AlertDialogCancel>Ya estaba</AlertDialogCancel>
+                <AlertDialogCancel onClick={limpiarGastoNuevo}>Ya estaba</AlertDialogCancel>
                 <AlertDialogAction onClick={() => guardarGastoNuevo(posibleDuplicado.nuevo, posibleDuplicado.parecidos, posibleDuplicado.resto)}>Es otro, guárdalo</AlertDialogAction>
               </AlertDialogFooter>
             </AlertDialogContent>
@@ -12948,7 +12973,7 @@ function AjustesView({ seccion = "ajustes", config, onGuardarConfig, datosRespal
           config={config}
           pedidos={datosRespaldo?.pedidos}
           onGuardarConfig={onGuardarConfig}
-          onEditar={(id) => { setSoloInv(id); setIngAbierto(id); setModoInv("configurar"); window.scrollTo({ top: 0 }); }}
+          onEditar={(id) => { setSoloInv(id); setIngAbierto(id); setModoInv("configurar"); irA(0); }}
         />
       )}
       {tab === "inventario" && modoInv === "configurar" && soloInv && (
@@ -17491,7 +17516,7 @@ export default function App() {
     // Tocar la pestaña en la que ya estás sube hasta arriba, como en cualquier
     // otra app: se usa mucho para volver al inicio de una lista larga.
     if (v === view) {
-      window.scrollTo({ top: 0, behavior: "smooth" });
+      irA(0, true);
       return;
     }
     LUGAR.busqueda = "";
@@ -17500,7 +17525,7 @@ export default function App() {
     setView(v);
     // Al cambiar de pestaña también se empieza desde arriba, en vez de heredar
     // el desplazamiento de la pantalla anterior.
-    window.scrollTo({ top: 0 });
+    irA(0);
   };
 
   // Un pedido nuevo SIEMPRE arranca en hoy. Mientras se capturaban los meses
@@ -17756,15 +17781,15 @@ export default function App() {
   const lugarAntes = useRef(0);
   const vistaPintada = useRef(view);
   useEffect(() => {
-    const apuntar = () => { if (vistaPintada.current !== "nuevo") lugarAntes.current = window.scrollY; };
-    window.addEventListener("scroll", apuntar, { passive: true });
-    return () => window.removeEventListener("scroll", apuntar);
+    const apuntar = () => { if (vistaPintada.current !== "nuevo") lugarAntes.current = dondeVa(); };
+    window.addEventListener("scroll", apuntar, { capture: true, passive: true });
+    return () => window.removeEventListener("scroll", apuntar, { capture: true });
   }, []);
   useLayoutEffect(() => {
     const antes = vistaPintada.current;
     vistaPintada.current = view;
-    if (view === "nuevo" && antes !== "nuevo") window.scrollTo(0, 0);
-    else if (antes === "nuevo" && view === formOrigen) window.scrollTo(0, lugarAntes.current);
+    if (view === "nuevo" && antes !== "nuevo") irA(0);
+    else if (antes === "nuevo" && view === formOrigen) irA(lugarAntes.current);
     // eslint-disable-next-line
   }, [view]);
 
@@ -19076,10 +19101,21 @@ html { touch-action: manipulation; }
 .af-vr-esta { background: hsl(var(--primary)); }
 .af-vr-antes { background: hsl(var(--muted-foreground) / 0.3); }
 .af-vr-futuro { background: repeating-linear-gradient(-45deg, hsl(var(--primary) / 0.45) 0 4px, hsl(var(--primary) / 0.2) 4px 8px); }
-.af-vr-progreso.af-vd-progreso span { background: hsl(var(--pimenton)); }
-.af-vd-aviso { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 16px; border-radius: 12px; background: hsl(var(--azafran) / 0.15); color: var(--ink); border: 1px solid hsl(var(--azafran) / 0.4); }
+.af-rf-renglon { border-top: 1px solid hsl(var(--border)); }
+.af-rf-linea { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 8px 0; text-align: left; color: var(--ink); }
+.af-rf-nombre { flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; }
+.af-rf-valor { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.af-rf-entra { color: hsl(var(--exito-fuerte)); font-weight: 600; }
+.af-rf-sale { color: hsl(var(--error-fuerte)); font-weight: 600; }
+.af-rf-lista { max-height: 50vh; overflow-y: auto; padding-right: 12px; overscroll-behavior: contain; }
+.af-tipos { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }
+.af-tipo { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 64px; padding: 8px 4px; border-radius: 12px; border: 1px solid hsl(var(--border)); background: hsl(var(--secondary) / 0.5); color: var(--ink); font-size: var(--text-xs); font-weight: 600; }
+.af-tipo svg { width: 20px; height: 20px; }
+.af-rf-detalle { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; padding: 12px; border-radius: 12px; background: hsl(var(--secondary) / 0.5); font-size: var(--text-sm); color: var(--ink); }
+.af-rf-total { display: flex; justify-content: space-between; gap: 12px; padding: 12px 0 0; border-top: 2px solid var(--ink); font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.af-alerta-modal.af-rf-modal { text-align: left; max-height: min(88vh, calc(var(--alto-visible, 100dvh) - 32px)); overflow-y: auto; }
+.af-rf-modal .af-alerta-titulo { text-align: center; }
 .af-vr.af-vd { padding-bottom: 0; }
-.af-vd-barra { padding: 8px 0; }
 .af-vd-pista { height: 8px; margin-top: 4px; border-radius: 999px; background: hsl(var(--secondary)); overflow: hidden; }
 .af-vd-pista span { display: block; height: 100%; border-radius: 999px; background: hsl(var(--primary)); }
 .af-vd-pista-chica { height: 4px; }
@@ -19943,14 +19979,12 @@ input[type="date"]::-webkit-date-and-time-value { text-align: left; min-height: 
 }
 .af-rent-ing-total strong { font-family: var(--fuente-titulos); font-size: var(--text-lg); color: var(--wine); font-variant-numeric: tabular-nums; }
 
-.af-editar-modal { background: var(--surface); border-radius: var(--radius-lg); width: 360px; max-width: 92vw; max-height: 88vh; overflow-y: auto; padding: 24px; box-shadow: 0 20px 50px hsl(var(--higo) / 0.3); }
+.af-editar-modal { background: var(--surface); border-radius: var(--radius-lg); width: 360px; max-width: 92vw; max-height: min(88vh, calc(var(--alto-visible, 100dvh) - 32px)); overflow-y: auto; padding: 24px; box-shadow: 0 20px 50px hsl(var(--higo) / 0.3); }
 
 /* Agregar un gasto es LA acción de esta pantalla: se ve como tal, en verde,
    y no como un botón más de los que hay alrededor. */
 
 /* El aviso de lo que falta facturar, en el encabezado de Gastos. */
-.af-aviso-facturar { display: inline-flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: var(--radius-full); font-size: var(--text-xs); font-weight: 600; color: hsl(var(--aviso)); background: color-mix(in srgb, hsl(var(--aviso)) 11%, transparent); border: 1px solid color-mix(in srgb, hsl(var(--aviso)) 35%, transparent); margin-left: auto; margin-right: 12px; }
-.af-aviso-urgente { font-weight: 700; color: hsl(var(--error)); }
 
 /* ---- Resumen del año: cuatro cifras y una barra ---- */
 .af-resumen-anio { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 16px 20px; }
@@ -19995,10 +20029,9 @@ input[type="date"]::-webkit-date-and-time-value { text-align: left; min-height: 
 /* Azul sobre fondo azulado no se leía en oscuro: letra clara. */
 .dark .af-aviso-cobro { color: hsl(var(--foreground)); }
 /* Al llegar desde el "+": que el formulario no quede debajo de la barra de arriba. */
-.af-form-gasto { scroll-margin-top: 80px; }
 /* Mientras escribes en un campo (teclado abierto) el botón "+" se esconde:
    si no, tapaba el campo cuando quedaba abajo de la pantalla. */
-body:has(input:focus, textarea:focus) .af-fab { opacity: 0; pointer-events: none; transform: scale(0.8); }
+html.teclado-abierto .af-fab { opacity: 0; pointer-events: none; transform: scale(0.8); }
 .af-fab { transition: opacity .15s ease, transform .15s ease; }
 /* Con cambios sin guardar, "Guardar cambios" se queda a la vista abajo: si no,
    quedaba fuera de la pantalla y al salir se perdía lo movido. */
@@ -20029,6 +20062,11 @@ body:has(input:focus, textarea:focus) .af-fab { opacity: 0; pointer-events: none
 }
 .dark .af-vidrio::before { background: linear-gradient(to bottom, rgba(255,255,255,0.22), rgba(255,255,255,0)); }
 .dark .af-vidrio:hover { color: hsl(var(--foreground)); }
+/* iPhone Duo abierto: sin desenfoque. Al deslizar, el teléfono tenía que
+   recalcularlo en cada cuadro y el "+" se quedaba atrás y se movía. */
+@media (hover: none) and (min-width: 700px) and (max-height: 760px) {
+  .af-vidrio { -webkit-backdrop-filter: none; backdrop-filter: none; background: hsl(var(--card)); }
+}
 .af-fab svg { width: 26px; height: 26px; }
 .af-fab[data-state=open] svg, .af-fab[data-hoja=open] svg { transform: rotate(45deg); }
 .af-fab svg { transition: transform 0.2s ease; }
@@ -20041,9 +20079,7 @@ body:has(input:focus, textarea:focus) .af-fab { opacity: 0; pointer-events: none
 .af-gasto-logo-caja { display: contents; }
 .af-gasto-icono:has(.af-gasto-logo-listo) { background: #fff; border: 1px solid hsl(var(--border)); overflow: hidden; padding: 4px; }
 .af-gasto-logo { width: 100%; height: 100%; object-fit: contain; border-radius: 8px; }
-.af-punto-aviso { position: absolute; top: -2px; right: -2px; width: 10px; height: 10px; border-radius: 999px; background: hsl(var(--destructive)); border: 2px solid var(--bg); }
 .af-filtros-hoja .af-mes-pills { flex-wrap: wrap; overflow: visible; }
-.af-filtros-hoja .af-aviso-facturar { width: 100%; justify-content: flex-start; text-align: left; flex-wrap: wrap; }
 .af-gasto-falta { font-size: var(--text-2xs); font-weight: 600; color: hsl(var(--destructive)); }
 .af-gasto-detalle-monto { font-size: 32px; font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
 .af-gasto-detalle-campos { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 12px 16px; }
@@ -20053,10 +20089,6 @@ body:has(input:focus, textarea:focus) .af-fab { opacity: 0; pointer-events: none
 /* Capturar un gasto, en dos columnas cuando hay ancho: una sola columna de
    campos anchísimos se lee peor y hace la tarjeta larguísima. */
 @media (min-width: 900px) {
-  .af-form-gasto { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 24px; align-items: start; }
-  .af-form-gasto > .af-ticket-campo,
-  .af-form-gasto > .af-gasto-guardar { grid-column: 1 / -1; }
-  .af-form-gasto > .af-gasto-guardar { margin-top: 8px; }
 }
 .af-filtro .af-mini-label { margin-bottom: 0; padding-left: 4px; }
 .af-btn-quitar-filtros { display: inline-flex; align-items: center; gap: 8px; height: var(--alto-campo); padding: 0 16px; border-radius: var(--radius-full); border: 1px solid color-mix(in srgb, hsl(var(--error)) 35%, transparent); background: color-mix(in srgb, hsl(var(--error)) 8%, transparent); color: hsl(var(--error)); font-family: var(--fuente-app); font-size: var(--text-sm); font-weight: 700; cursor: pointer; white-space: nowrap; }
@@ -20086,7 +20118,6 @@ body:has(input:focus, textarea:focus) .af-fab { opacity: 0; pointer-events: none
      se saliera unos pixeles de la orilla en el celular. */
   .af-filtros-fila .af-input { width: 100%; min-width: 0; height: var(--alto-campo); flex: none; }
   .af-filtro-busca { flex: 1 1 100%; min-width: 0; }
-  .af-aviso-facturar { order: 3; width: 100%; justify-content: center; margin: 4px 0 0; }
   .af-encabezado-accion { flex-wrap: wrap; }
 }
 

@@ -151,6 +151,9 @@ body, #root {
 body {
   margin: 0;
 }
+/* Solo cuando el iPhone Duo se queda trabado (ver src/vistaVisible.js). */
+html.desliza-dentro, html.desliza-dentro body { height: 100%; min-height: 0; overflow: hidden; }
+html.desliza-dentro #root { height: 100%; min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; }
 
 /* Detalles tipográficos de Apple: letra suavizada y el espacio entre letras
    un poquito cerrado (más en títulos), como en apple.com. */

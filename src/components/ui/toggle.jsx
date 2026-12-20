@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils";
 //   segmento  reparten el ancho (Por entregar / Entregados, Recoger / A domicilio…)
 //   pastilla  filtros chicos que se deslizan de lado
 const toggleVariants = cva(
-  "inline-flex items-center justify-center gap-1 whitespace-nowrap rounded-[2rem] border border-input bg-transparent text-sm font-medium transition-colors outline-none hover:bg-muted hover:text-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 data-[state=on]:bg-muted data-[state=on]:text-foreground data-[state=on]:font-semibold [&_svg]:pointer-events-none [&_svg]:shrink-0",
+  "inline-flex items-center justify-center gap-1 whitespace-nowrap rounded-[2rem] border border-input bg-transparent text-sm font-medium transition-colors outline-none hover:bg-muted hover:text-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 data-[state=on]:bg-muted data-[state=on]:text-foreground data-[state=on]:font-semibold dark:data-[state=on]:border-primary dark:data-[state=on]:bg-primary/25 [&_svg]:pointer-events-none [&_svg]:shrink-0",
   {
     variants: {
       variant: {

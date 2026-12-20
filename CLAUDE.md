@@ -256,3 +256,7 @@ todos los entornos): el hash que arma GitHub NO es el del build local (9 dic
 2026), así que no esperar a que coincidan. Sacar el archivo publicado con
 `curl -s https://carlosse95.github.io/pepe-andaluz/ | /usr/bin/grep -o 'assets/index-[^"]*\.js'`
 y buscar dentro un texto del cambio.
+
+## iPhone Duo: "se traba" (20 dic 2026)
+
+Al abrir o doblar el Duo con el teclado afuera, iOS 27.2 se queda reportando `visualViewport.height = 0` hasta cerrar la app por completo (reproducido en el simulador, app instalada). Efectos: el "+" desaparecía, los menús de Radix salían aplastados y lo fijo se iba con la página al deslizar. `src/vistaVisible.js` lo detecta, contesta el alto de la pantalla y pasa a deslizar por dentro de `#root` (clase `desliza-dentro`). Por eso, para leer o mover el desplazamiento de la página usar `dondeVa()` / `irA()`, no `window.scrollY` / `window.scrollTo`.

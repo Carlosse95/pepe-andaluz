@@ -43,7 +43,7 @@ function DatePicker({ value, onChange, placeholder = "Elegir día", className, d
           </span>
         </button>
       </PopoverTrigger>
-      <PopoverContent className="z-[70] w-auto p-0" align="start" onOpenAutoFocus={(e) => e.preventDefault()}>
+      <PopoverContent className="z-[70] w-auto overflow-hidden rounded-2xl p-0" align="start" collisionPadding={16} onOpenAutoFocus={(e) => e.preventDefault()}>
         <Calendar
           mode="single"
           locale={es}
@@ -55,7 +55,7 @@ function DatePicker({ value, onChange, placeholder = "Elegir día", className, d
             onChange?.({ target: { value: aISO(d) } });
             setAbierto(false);
           }}
-          className="[--cell-size:2.6rem]"
+          className="[--cell-size:2.4rem] min-[400px]:[--cell-size:2.6rem]"
         />
       </PopoverContent>
     </Popover>
