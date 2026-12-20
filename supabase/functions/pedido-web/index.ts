@@ -156,10 +156,10 @@ Deno.serve(async (req) => {
   const hoy = hoyMerida();
   // El 24 y el 31 de diciembre no hay servicio a domicilio (17 dic 2026, igual que en la página).
   const sinDomicilio = (dia: string) => ["12-24", "12-31"].includes(dia.slice(5));
-  // Días llenos y días de solo bacalao (20 dic 2026, igual que en la página).
+  // Días llenos y días de solo bacalao y croquetas (20 dic 2026, igual que en la página).
   const diaLleno = ["2026-12-20"].includes(fecha);
   const soloBacalao = ["2026-12-23", "2026-12-24"].includes(fecha);
-  const AVISO_BACALAO = "Para el 23 y 24 de diciembre solo tenemos bacalao. Quita lo demás del pedido o elige otro día.";
+  const AVISO_BACALAO = "Para el 23 y 24 de diciembre solo tenemos bacalao y croquetas. Quita lo demás del pedido o elige otro día.";
   const falta =
     nombre.split(" ").filter((x) => x.length > 1).length < 2 ? "Escribe tu nombre completo." :
     !telefonoBien ? (lada === "52" || lada === "1" ? "Revisa tu WhatsApp: deben ser 10 dígitos. Si es de otro país, elige su lada." : "Revisa tu WhatsApp: el número no está completo.") :
@@ -239,7 +239,7 @@ Deno.serve(async (req) => {
       if (!x) return responder({ error: "Un platillo de tu pedido ya no está disponible. Revisa tu pedido y envíalo otra vez.", cambio: true }, 409);
       if (cantidad > 100) return responder({ error: `Para más de 100 de ${texto(x.nombre, 80)}, mándanos tu pedido por WhatsApp y con gusto lo vemos.`, whatsapp: true }, 400);
       if (cantidad <= 0 || cantidad % 1 !== 0) return responder({ error: `Revisa la cantidad de ${texto(x.nombre, 80)}.` }, 400);
-      if (soloBacalao && !/^\s*bacalao\b/i.test(texto(x.nombre, 80))) return responder({ error: AVISO_BACALAO }, 400);
+      if (soloBacalao && !/^\s*(bacalao|croquetas?)\b/i.test(texto(x.nombre, 80))) return responder({ error: AVISO_BACALAO }, 400);
       // Tortilla española agotada para el 24 de diciembre de 2026 (15 dic 2026).
       if (fecha === "2026-12-24" && /^\s*tortilla/i.test(texto(x.nombre, 80))) return responder({ error: "Para el 24 de diciembre ya no tenemos tortilla española. Quítala del pedido o elige otro día." }, 400);
       const faltan24 = fecha === hoy || (fecha === masDias(hoy, 1) && aMinutos(hora) < aMinutos(horaMerida()) - TOLERANCIA);
