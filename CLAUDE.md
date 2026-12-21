@@ -260,3 +260,7 @@ y buscar dentro un texto del cambio.
 ## iPhone Duo: "se traba" (20 dic 2026)
 
 Al abrir o doblar el Duo con el teclado afuera, iOS 27.2 se queda reportando `visualViewport.height = 0` hasta cerrar la app por completo (reproducido en el simulador, app instalada). Efectos: el "+" desaparecía, los menús de Radix salían aplastados y lo fijo se iba con la página al deslizar. `src/vistaVisible.js` lo detecta, contesta el alto de la pantalla y pasa a deslizar por dentro de `#root` (clase `desliza-dentro`). Por eso, para leer o mover el desplazamiento de la página usar `dondeVa()` / `irA()`, no `window.scrollY` / `window.scrollTo`.
+
+## Producción del día (21 dic 2026)
+
+Se abre en ventana (Hoy y Agenda). Picar un tamaño, una paella o un platillo desliza a la lista de pedidos que lo forman, con palomita. La palomita vive en el pedido: `hechos = { idDelProducto: cantidad }`; cuenta como hecho solo si la cantidad sigue igual. `firmarCambios` no firma un cambio que solo toca `hechos` (así no sale "cambió el pedido" ni va al Historial). Los días llenos (`DIAS_LLENOS` en AzafranApp.jsx) no aceptan pedidos nuevos, pero sí mover ahí uno que ya existe.

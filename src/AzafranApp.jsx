@@ -44,7 +44,7 @@ import { Input as InputS } from "@/components/ui/input-shadcn";
 import { Label as LabelS } from "@/components/ui/label-shadcn";
 import { NativeSelect as NativeSelectS, NativeSelectOption } from "@/components/ui/native-select-shadcn";
 import {
-  CirclePlus, UtensilsCrossed, Package, History, BellRing, BellOff, Globe, Search, CalendarDays, Users, Settings, MapPin, Phone, CircleX, CircleArrowLeft, House, Truck, Store, ChefHat, CircleCheck, CircleMinus, Trash, ClipboardPaste, TrendingUp, CircleChevronLeft, CircleChevronRight, FileText, Download, CircleArrowRight, PackageSearch, MessageCircle, Copy, Wallet, Upload, TriangleAlert, TrendingDown, Receipt, StickyNote, SquarePen, Camera, Bell, CircleChevronUp, CircleChevronDown, ChevronDown, ArrowRight, BadgePercent, Gift, Check, ArrowUpDown, Banknote, CreditCard, Landmark, PartyPopper, Clock, X, Expand, Plus, LoaderCircle, ShoppingBasket, Zap, SlidersHorizontal, HeartHandshake, Star,
+  CirclePlus, UtensilsCrossed, Package, History, BellRing, BellOff, Globe, Search, CalendarDays, Users, Settings, MapPin, Phone, CircleX, CircleArrowLeft, House, Truck, Store, ChefHat, CircleCheck, CircleMinus, Trash, ClipboardPaste, TrendingUp, CircleChevronLeft, CircleChevronRight, FileText, Download, CircleArrowRight, PackageSearch, MessageCircle, Copy, Wallet, Upload, TriangleAlert, TrendingDown, Receipt, StickyNote, SquarePen, Camera, Bell, CircleChevronUp, CircleChevronDown, ChevronDown, ChevronRight, ArrowRight, BadgePercent, Gift, Check, ArrowUpDown, Banknote, CreditCard, Landmark, PartyPopper, Clock, X, Plus, LoaderCircle, ShoppingBasket, Zap, SlidersHorizontal, HeartHandshake, Star,
 } from "lucide-react";
 import { ResponsiveContainer, BarChart, Bar, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Cell, PieChart, Pie, Sector, Label as EtiquetaPie } from "recharts";
 import {
@@ -3962,6 +3962,26 @@ const desgloseProduccion = (pedidosDelDia, config) => {
   const { platillos, ingredientesUso } = produccionDelDia(pedidosDelDia, config);
   const nombrePaella = (id, it) => (config.paellas || []).find((p) => p.id === id)?.nombre || it?.paellaNombre || "Paella";
 
+  // De qué pedidos sale cada renglón, para enseñarlo al picarle y poder
+  // palomear lo que ya está hecho (Carlos, 21 dic 2026). La palomita se guarda
+  // en el pedido: hechos = { idDelProducto: cantidad }. Si después cambian la
+  // cantidad ya no coincide, y vuelve a salir como pendiente.
+  const detalles = {}; // clave -> { titulo, filas }
+  const apuntarDetalle = (clave, titulo, p, it, cant, texto) => {
+    const g = detalles[clave] || (detalles[clave] = { titulo, filas: [] });
+    const pedida = it.tipo === "paella" ? it.kg : it.cantidad;
+    g.filas.push({
+      pedidoId: p.id, itemId: it.id, pedida, cant, texto, hora: p.hora || "", cliente: p.clienteNombre || "Sin nombre",
+      extras: textoExtras(it), nota: String(it.nota || "").trim(), notaPedido: notaDelPedido(p),
+      hecho: (p.hechos || {})[it.id] === pedida,
+    });
+  };
+  const avance = (clave) => {
+    const filas = detalles[clave]?.filas || [];
+    const hechas = filas.filter((f) => f.hecho);
+    return { clave, hechas: hechas.length, listo: filas.length > 0 && hechas.length === filas.length, falta: filas.reduce((s, f) => s + (f.hecho ? 0 : f.cant), 0) };
+  };
+
   // paellaId -> { nombre, total, porKg: { kg -> cuántas } }
   const porPaella = {};
   pedidosDelDia.forEach((p) => (p.items || []).forEach((it) => {
@@ -3970,23 +3990,25 @@ const desgloseProduccion = (pedidosDelDia, config) => {
     x.total += it.kg;
     x.porKg[it.kg] = (x.porKg[it.kg] || 0) + 1;
     if (tieneCambios(it) || notaDelPedido(p)) x.conCambios[it.kg] = (x.conCambios[it.kg] || 0) + 1;
+    apuntarDetalle(`paella|${it.paellaId}`, x.nombre, p, it, it.kg, fmtKg(it.kg));
+    apuntarDetalle(`paella|${it.paellaId}|${it.kg}`, `${x.nombre} de ${fmtKg(it.kg)}`, p, it, it.kg, fmtKg(it.kg));
   }));
-  const paellas = Object.values(porPaella)
-    .sort((a, b) => b.total - a.total)
-    .map((x) => ({
+  const paellas = Object.entries(porPaella)
+    .sort((a, b) => b[1].total - a[1].total)
+    .map(([paellaId, x]) => ({
+      ...avance(`paella|${paellaId}`),
       nombre: x.nombre,
       total: fmtKg(x.total),
       tamanos: Object.keys(x.porKg).map(Number).sort((a, b) => a - b).map((kg) => {
-        const n = x.porKg[kg];
-        // "De 5 kg ...... 3 paellas": el tamaño a la izquierda y cuántas hay
-        // que hacer a la derecha. Las chicas se marcan como sueltas.
-        const c = x.conCambios[kg] || 0;
-        const notas = [kg <= PAELLA_SUELTA_MAX_KG ? "suelta" : "", c ? (n === 1 ? "con cambios" : `${c} con cambios`) : ""].filter(Boolean).join(" · ");
-        return { nombre: `De ${fmtKg(kg)}`, valor: `${n} ${n === 1 ? "paella" : "paellas"}`, nota: notas, aviso: c > 0 };
+        // Pastilla "4 de 3 kg". Las chicas (sueltas) van en gris y las que
+        // llevan cambios, en rojo.
+        return { kg, n: x.porKg[kg], suelta: kg <= PAELLA_SUELTA_MAX_KG, cambios: x.conCambios[kg] || 0, ...avance(`paella|${paellaId}|${kg}`) };
       }),
     }));
 
   // Platillos juntados por nombre (sin "medio kilo").
+  // "2 frasco" → "2 frascos" (solo unidades de una palabra, sin números).
+  const conUnidad = (n, u) => `${redondeo1(n)} ${n !== 1 && /^[a-záéíóúñ]+$/i.test(u) && !/s$/i.test(u) && u !== "kg" ? u + (/[aeiouáéíóú]$/i.test(u) ? "s" : "es") : n === 1 && u === "piezas" ? "pieza" : u}`;
   const juntos = {};
   Object.entries(platillos).forEach(([extraId, cant]) => {
     const ex = (config.extras || []).find((e) => e.id === extraId);
@@ -3999,15 +4021,21 @@ const desgloseProduccion = (pedidosDelDia, config) => {
     const j = juntos[clave] || (juntos[clave] = { nombre, cant: 0, unidad, medios: 0 });
     j.cant += medio ? cant * 0.5 : cant;
     if (medio) j.medios += cant;
-  });
-  const platillosLista = Object.values(juntos)
-    .sort((a, b) => a.nombre.localeCompare(b.nombre))
-    .map((j) => ({
-      nombre: j.nombre,
-      // "2 frasco" → "2 frascos" (solo unidades de una palabra, sin números).
-      valor: `${redondeo1(j.cant)} ${j.cant !== 1 && /^[a-záéíóúñ]+$/i.test(j.unidad) && !/s$/i.test(j.unidad) && j.unidad !== "kg" ? j.unidad + (/[aeiouáéíóú]$/i.test(j.unidad) ? "s" : "es") : j.unidad}`,
-      nota: j.medios > 0 ? `incluye ${j.medios} de medio kilo` : "",
+    pedidosDelDia.forEach((p) => (p.items || []).forEach((it) => {
+      if (it.tipo !== "extra" || it.extraId !== extraId || !(it.cantidad > 0)) return;
+      const n = it.cantidad * (medio ? 0.5 : ex.piezasPorUnidad > 0 ? ex.piezasPorUnidad : 1);
+      apuntarDetalle(`platillo|${clave}`, nombre, p, it, n, conUnidad(n, unidad));
     }));
+  });
+  const platillosLista = Object.entries(juntos)
+    .sort((a, b) => a[1].nombre.localeCompare(b[1].nombre))
+    .map(([clave, j]) => {
+      const a = avance(`platillo|${clave}`);
+      return {
+        ...a, nombre: j.nombre, valor: conUnidad(j.cant, j.unidad),
+        nota: a.hechas > 0 && !a.listo ? `faltan ${conUnidad(a.falta, j.unidad)}` : j.medios > 0 ? `incluye ${j.medios} de medio kilo` : "",
+      };
+    });
 
   // Las de PAELLA_SUELTA_MAX_KG o menos no llevan paellera propia: se cocinan
   // juntas en la paellera grande. Cuánto va de cada paella (sin total: Carlos
@@ -4043,7 +4071,7 @@ const desgloseProduccion = (pedidosDelDia, config) => {
   const notaPedido = notaDelPedido(p);
   if (notaPedido) {
     const queLleva = (p.items || []).map((it) => it.tipo === "paella" ? `${nombrePaella(it.paellaId, it)} ${fmtKg(it.kg)}` : `${it.nombre || ""}${it.cantidad > 1 ? " ×" + it.cantidad : ""}`).filter(Boolean).join(", ");
-    cambios.push({ titulo: queLleva || "Pedido", extras: "", nota: notaPedido, quien: [p.clienteNombre, fmtHora12(p.hora)].filter(Boolean).join(" · ") });
+    cambios.push({ delPedido: true, titulo: queLleva || "Pedido", extras: "", nota: notaPedido, quien: [p.clienteNombre, fmtHora12(p.hora)].filter(Boolean).join(" · ") });
   }
   (p.items || []).forEach((it) => {
     if (!tieneCambios(it)) return;
@@ -4062,116 +4090,150 @@ const desgloseProduccion = (pedidosDelDia, config) => {
   });
   });
   const extras = Object.entries(extrasTotal).sort((a, b) => a[0].localeCompare(b[0])).map(([nombre, n]) => ({ nombre, valor: `${n}` }));
-  return { totalPaellas: totalPaellas > 0 ? fmtKg(totalPaellas) : "", paellas, cambios, extras, platillos: platillosLista, paelleras, ingredientes, sueltas };
+  Object.values(detalles).forEach((g) => g.filas.sort((a, b) => a.hora.localeCompare(b.hora)));
+  return { detalles, totalPaellas: totalPaellas > 0 ? fmtKg(totalPaellas) : "", paellas, cambios, extras, platillos: platillosLista, paelleras, ingredientes, sueltas };
 };
 
-function RenglonProduccion({ nombre, valor, nota, fuerte, aviso }) {
-  return (
-    <div className={"af-produccion-row" + (fuerte ? " af-produccion-total" : "")}>
-      <span className="af-produccion-nombre">{nombre}{nota && <span className={"af-produccion-nota-inline" + (aviso ? " af-produccion-aviso" : "")}> · {nota}</span>}</span>
-      <span className="af-produccion-puntos" />
-      <span className="af-produccion-valor">{valor}</span>
-    </div>
-  );
-}
-
-// Lo que hay que cocinar/preparar para un día. Se usa igual en Hoy (para lo
-// de hoy) y en Agenda (para cada fecha de la lista).
-// soloContenido: dibuja nada más el desglose, sin su propio botón de plegar,
-// para poder meterlo dentro de un PanelPlegable y que todos se vean igual.
-function ProduccionDelDiaBox({ pedidosDelDia, config, abierto, onToggle, soloContenido }) {
-  // "Ver en grande": el mismo desglose en una ventana que ocupa toda la
-  // pantalla, para los días fuertes (24 y 31) en que la cajita no alcanza.
-  const [grande, setGrande] = useState(false);
+// Botón "Producción del día" que abre el desglose en una ventana (Carlos,
+// 21 dic 2026: "que se abra en una ventana como todo lo demás"). Se usa en Hoy
+// (enHoy: con la forma de los demás renglones) y en cada día de la Agenda.
+function ProduccionDelDiaBox({ pedidosDelDia, config, enHoy = false, resumen, onMarcarHechos }) {
+  const [abierta, setAbierta] = useState(false);
+  // Lo que se picó (una paella, un tamaño o un platillo): su lista entra
+  // deslizándose. `clave` se queda puesta mientras se va, para que no se vacíe.
+  const [detalle, setDetalle] = useState({ clave: "", visible: false });
   const d = desgloseProduccion(pedidosDelDia, config);
   if (d.paellas.length === 0 && d.platillos.length === 0 && d.paelleras.length === 0) return null;
-  const contenido = <ProduccionDesglose d={d} />;
-
+  const fecha = pedidosDelDia[0]?.fecha;
+  const abrir = () => { setDetalle({ clave: "", visible: false }); setAbierta(true); };
+  const volver = () => setDetalle((x) => ({ ...x, visible: false }));
+  const g = d.detalles[detalle.clave];
+  const cerrar = <button className="af-produccion-modal-x" aria-label="Cerrar" onClick={() => setAbierta(false)}><CircleX size={20} /></button>;
   return (
-    <div className={soloContenido ? "" : "mb-3"}>
-      {!soloContenido && (
-        <button className="af-colapsable-btn" onClick={onToggle}>
-          <ChefHat size={15} /> Producción del día {abierto ? <CircleChevronUp size={15} /> : <CircleChevronDown size={15} />}
+    <>
+      {enHoy ? (
+        <PanelPlegable icono={<ChefHat size={15} />} titulo="Producción del día" resumen={resumen} abierto={false} onToggle={abrir} />
+      ) : (
+        <button className="af-colapsable-btn mb-3" onClick={abrir}>
+          <ChefHat size={15} /> Producción del día <CircleChevronRight size={16} className="ml-auto" />
         </button>
       )}
-      {(soloContenido || abierto) && (
-        <Button variant="outline" size="sm" className="af-produccion-grande-btn" onClick={() => setGrande(true)}>
-          <Expand size={14} /> Ver en grande
-        </Button>
-      )}
-      {grande && (
-        <Dialog open onOpenChange={(a) => { if (!a) setGrande(false); }}>
-          <DialogContent className="af-produccion-modal" overlayClassName="af-modal-overlay-center">
+      <Dialog open={abierta} onOpenChange={setAbierta}>
+        <DialogContent
+          className={"af-produccion-modal" + (detalle.visible ? " con-detalle" : "")} overlayClassName="af-modal-overlay-center" aria-label="Producción del día"
+          onEscapeKeyDown={(e) => { if (detalle.visible) { e.preventDefault(); volver(); } }}
+        >
+          <div className="af-prod-hoja af-prod-principal" inert={detalle.visible ? "" : undefined}>
             <div className="af-produccion-modal-cabeza">
-              <div className="af-produccion-modal-titulo"><ChefHat size={18} /> Producción del día</div>
-              <button className="af-produccion-modal-x" aria-label="Cerrar" onClick={() => setGrande(false)}><X size={18} /></button>
+              <div>
+                <div className="af-produccion-modal-titulo">Producción del día</div>
+                {fecha && <div className="af-produccion-modal-dia">{fmtDateHuman(fecha)}{resumen ? ` · ${resumen}` : ""}</div>}
+              </div>
+              {cerrar}
             </div>
-            <div className="af-produccion-modal-cuerpo">{contenido}</div>
-          </DialogContent>
-        </Dialog>
+            <div className="af-produccion-modal-cuerpo"><ProduccionDesglose d={d} onVer={(clave) => setDetalle({ clave, visible: true })} /></div>
+          </div>
+          <div className="af-prod-hoja af-prod-detalle" inert={detalle.visible ? undefined : ""}>
+            <div className="af-produccion-modal-cabeza">
+              <button className="af-produccion-modal-x" aria-label="Volver a la producción" onClick={volver}><CircleArrowLeft size={24} /></button>
+              <div className="min-w-0 flex-1">
+                <div className="af-produccion-modal-titulo">{g?.titulo || ""}</div>
+                {g && <div className="af-produccion-modal-dia">{g.filas.filter((f) => f.hecho).length} de {g.filas.length} {g.filas.length === 1 ? "hecha" : "hechas"}</div>}
+              </div>
+              {cerrar}
+            </div>
+            <div className="af-produccion-modal-cuerpo">{g && <ProduccionLista filas={g.filas} onMarcar={onMarcarHechos} />}</div>
+          </div>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
+// Los pedidos que forman un renglón de la producción, con su palomita.
+function ProduccionLista({ filas, onMarcar }) {
+  const faltan = filas.some((f) => !f.hecho);
+  return (
+    <div className="af-prod">
+      <section className="af-prod-parte">
+        {filas.map((f) => (
+          <label key={f.pedidoId + f.itemId} className={"af-prod-orden" + (f.hecho ? " es-hecha" : "")}>
+            <Checkbox className="mt-1 size-5" checked={f.hecho} onCheckedChange={(v) => onMarcar([f], !!v)} aria-label={`${f.texto}, ${f.cliente}: ya está hecho`} />
+            <span className="af-prod-orden-datos">
+              <span className="af-prod-orden-quien">{f.cliente}</span>
+              <small>{fmtHora12(f.hora)}</small>
+              {f.extras && <em>Con: {f.extras}</em>}
+              {f.nota && <em>Nota: {f.nota}</em>}
+              {f.notaPedido && <em>Nota del pedido: {f.notaPedido}</em>}
+            </span>
+            <b>{f.texto}</b>
+          </label>
+        ))}
+      </section>
+      {filas.length > 1 && (
+        <Button variant="outline" className="w-full" onClick={() => onMarcar(filas, faltan)}>{faltan ? "Marcar todas como hechas" : "Quitar todas las palomitas"}</Button>
       )}
-      {(soloContenido || abierto) && contenido}
     </div>
   );
 }
 
-function ProduccionDesglose({ d }) {
-  const renglones = (lista) => lista.map((r) => <RenglonProduccion key={r.nombre + r.valor} {...r} />);
+// Del 21 dic 2026: un renglón
+// por paella con sus tamaños en pastillas, las paelleras en cuadritos y los
+// platillos en lista. Antes era una sola lista larga tipo recibo que repetía
+// los kilos en tres lugares (Carlos: "sigue estando raro").
+function ProduccionDesglose({ d, onVer }) {
+  const lista = (titulo, filas) => filas.length > 0 && (
+    <section className="af-prod-parte">
+      <h4 className="af-prod-titulo">{titulo}</h4>
+      {filas.map((r) => {
+        const dentro = <><span>{r.nombre}{r.nota && <small>{r.nota}</small>}</span><b>{r.listo && <Check size={16} />}{r.valor}{r.clave && <ChevronRight size={16} className="af-prod-ir" />}</b></>;
+        return r.clave
+          ? <button key={r.clave} className={"af-prod-fila" + (r.listo ? " es-hecha" : "")} onClick={() => onVer(r.clave)}>{dentro}</button>
+          : <div key={r.nombre + r.valor} className="af-prod-fila">{dentro}</div>;
+      })}
+    </section>
+  );
   return (
-        <div className="af-produccion-box">
-          {/* Cada paella con su total y, debajo, cuántas van de cada tamaño. */}
-          {d.paellas.length > 0 && <div className="af-produccion-subtitle">Paellas · {d.totalPaellas} en total</div>}
+    <div className="af-prod">
+      {d.paellas.length > 0 && (
+        <section className="af-prod-parte">
+          <h4 className="af-prod-titulo">Paellas <span>{d.totalPaellas}</span></h4>
           {d.paellas.map((x) => (
-            <div key={x.nombre} className="af-produccion-paella">
-              <RenglonProduccion nombre={x.nombre} valor={x.total} fuerte />
-              {renglones(x.tamanos)}
+            <div key={x.nombre} className="af-prod-paella">
+              <button className={"af-prod-fila" + (x.listo ? " es-hecha" : "")} onClick={() => onVer(x.clave)}>
+                <span>{x.nombre}{x.hechas > 0 && !x.listo && <small>faltan {fmtKg(x.falta)}</small>}</span>
+                <b>{x.listo && <Check size={16} />}{x.total}<ChevronRight size={16} className="af-prod-ir" /></b>
+              </button>
+              <div className="af-prod-pastillas">
+                {x.tamanos.map((m) => (
+                  <button key={m.kg} onClick={() => onVer(m.clave)} className={"af-prod-pastilla" + (m.listo ? " es-lista" : m.cambios ? " es-cambio" : m.suelta ? " es-suelta" : "")}>
+                    {m.listo && <Check size={14} className="mr-1 inline" />}<b>{m.n}</b> de {fmtKg(m.kg)}{m.cambios > 0 && (m.n > 1 ? ` · ${m.cambios} con cambios` : " · con cambios")}{m.hechas > 0 && !m.listo && ` · ${m.hechas} ${m.hechas === 1 ? "hecha" : "hechas"}`}
+                  </button>
+                ))}
+              </div>
             </div>
           ))}
-
-          {d.cambios.length > 0 && (
-            <>
-              <div className="af-produccion-subtitle">Con cambios · revisar</div>
-              {d.cambios.map((c, i) => (
-                <div key={i} className="af-produccion-cambio">
-                  <div className="af-produccion-cambio-titulo">{c.titulo}</div>
-                  {c.extras && <div className="af-produccion-cambio-linea">+ {c.extras}</div>}
-                  {c.nota && <div className="af-produccion-cambio-linea"><StickyNote size={12} className="inline mr-1" />{c.nota}</div>}
-                  {c.quien && <div className="af-produccion-cambio-quien">{c.quien}</div>}
-                </div>
-              ))}
-            </>
-          )}
-          {d.extras.length > 0 && (
-            <>
-              <div className="af-produccion-subtitle">Extras para las paellas</div>
-              {renglones(d.extras)}
-            </>
-          )}
           {d.sueltas.length > 0 && (
-            <>
-              <div className="af-produccion-subtitle">Sueltas en la paellera grande</div>
-              {renglones(d.sueltas)}
-            </>
+            <p className="af-prod-sueltas">
+              <b>Van sueltas (sin su paellera), en total:</b> {d.sueltas.map((s) => `${s.nombre} ${s.valor.replace(" ", "\u00a0")}`).join(", ")}.
+            </p>
           )}
-          {d.paelleras.length > 0 && (
-            <>
-              <div className="af-produccion-subtitle">Paelleras que necesitas</div>
-              {renglones(d.paelleras)}
-            </>
-          )}
-          {d.platillos.length > 0 && (
-            <>
-              <div className="af-produccion-subtitle">Platillos</div>
-              {renglones(d.platillos)}
-            </>
-          )}
-          {d.ingredientes.length > 0 && (
-            <>
-              <div className="af-produccion-subtitle">Ingredientes a preparar</div>
-              {renglones(d.ingredientes)}
-            </>
-          )}
-        </div>
+        </section>
+      )}
+      {d.paelleras.length > 0 && (
+        <section className="af-prod-parte">
+          <h4 className="af-prod-titulo">Paelleras que necesitas</h4>
+          <div className="af-prod-cuadros">
+            {d.paelleras.map((r) => (
+              <div key={r.nombre} className="af-prod-cuadro"><b>{r.valor}</b><span>{r.nombre.replace(/^paellera\s+(de\s+)?/i, "").replace(/^(\d+)\s*kg/i, "de $1 kg")}</span>{r.nota && <small>{r.nota}</small>}</div>
+            ))}
+          </div>
+        </section>
+      )}
+      {lista("Platillos", d.platillos)}
+      {lista("Extras para las paellas", d.extras)}
+      {lista("Ingredientes a preparar", d.ingredientes)}
+    </div>
   );
 }
 
@@ -4190,11 +4252,10 @@ const datosClientePaellera = (p, clientes) => {
   };
 };
 
-function HoyView({ clientes, pedidosHoy, pedidos, config, nombre, onAbrir, onMarcarDevuelta, onCambiarEstado, onEnviarAvisoWhatsApp, avisosPendientes, onNuevoPedido, onNuevoPresupuesto, onConfirmarTransferencia, onTransferenciaNoLlego, onSaldarPedido, showToast }) {
+function HoyView({ onMarcarHechos, clientes, pedidosHoy, pedidos, config, nombre, onAbrir, onMarcarDevuelta, onCambiarEstado, onEnviarAvisoWhatsApp, avisosPendientes, onNuevoPedido, onNuevoPresupuesto, onConfirmarTransferencia, onTransferenciaNoLlego, onSaldarPedido, showToast }) {
   const [noLlego, setNoLlego] = useState(null);
   const [verEntregados, setVerEntregados] = useState(false);
   const [verPaelleras, setVerPaelleras] = useState(false);
-  const [verProduccion, setVerProduccion] = useState(false);
   const [verManiana, setVerManiana] = useState(false);
   // Lo que falta por comprar sí conviene verlo de entrada: es lo único que
   // hay que resolver antes de que sea tarde.
@@ -4441,15 +4502,7 @@ function HoyView({ clientes, pedidosHoy, pedidos, config, nombre, onAbrir, onMar
               Agenda no necesita esto: su pestaña de pendientes ya deja fuera
               los entregados. */}
           {activosHoy.length > 0 && (
-            <PanelPlegable
-              icono={<ChefHat size={15} />}
-              titulo="Producción del día"
-              resumen={entregadosHoy.length > 0 ? "lo que falta" : undefined}
-              abierto={verProduccion}
-              onToggle={() => setVerProduccion((v) => !v)}
-            >
-              <ProduccionDelDiaBox pedidosDelDia={activosHoy} config={config} soloContenido />
-            </PanelPlegable>
+            <ProduccionDelDiaBox enHoy onMarcarHechos={onMarcarHechos} pedidosDelDia={activosHoy} config={config} resumen={entregadosHoy.length > 0 ? "lo que falta" : undefined} />
           )}
 
           {pedidosManiana.length > 0 && (
@@ -4591,10 +4644,9 @@ function Plegado({ abierto, children }) {
 // pedido esta vista se desmonta, y si el estado viviera aquí se perdería justo
 // lo que se estaba mirando. Capturando meses viejos eso obligaba a volver a
 // elegir el día en cada pedido, que es lo que más estorbaba.
-function AgendaView({ pedidos, config, onAbrir, onCambiarEstado, onEnviarAvisoWhatsApp, avisosPendientes, tab, onTab, diaEntregados, onDiaEntregados }) {
+function AgendaView({ onMarcarHechos, pedidos, config, onAbrir, onCambiarEstado, onEnviarAvisoWhatsApp, avisosPendientes, tab, onTab, diaEntregados, onDiaEntregados }) {
   const ahora = new Date();
   const [mesSel, setMesSel] = useState({ a: ahora.getFullYear(), m: ahora.getMonth() });
-  const [verProduccion, setVerProduccion] = useState({}); // fecha -> bool
   // Días que el usuario abrió o cerró a mano. Lo que no esté aquí usa el
   // criterio de abajo: se abre solo lo que urge y el resto queda recogido,
   // para no tener que bajar por toda la lista.
@@ -4782,12 +4834,7 @@ function AgendaView({ pedidos, config, onAbrir, onCambiarEstado, onEnviarAvisoWh
             apilado
           >
             {tab === "pendientes" && (
-              <ProduccionDelDiaBox
-                pedidosDelDia={pedidosDelDia}
-                config={config}
-                abierto={!!verProduccion[fecha]}
-                onToggle={() => setVerProduccion((v) => ({ ...v, [fecha]: !v[fecha] }))}
-              />
+              <ProduccionDelDiaBox pedidosDelDia={pedidosDelDia} config={config} onMarcarHechos={onMarcarHechos} />
             )}
 
             <div className="af-card-grid">
@@ -16997,6 +17044,9 @@ export default function App() {
     return lista.map((p) => {
       const v = antes.get(p.id);
       if (v === p || (v && igual(v, p))) return p;
+      // Palomear lo ya hecho en Producción no es cambiar el pedido: no se
+      // firma, y así a los demás no les sale "cambió el pedido" por cada una.
+      if (v && !igual(v.hechos, p.hechos) && igual({ ...v, hechos: 0 }, { ...p, hechos: 0 })) return p;
       const pagosAntes = new Set(((v && v.abonos) || []).map((a) => a.id));
       const abonos = (p.abonos || []).map((a) =>
         pagosAntes.has(a.id) || a.registradoPor ? a : { ...a, registradoPor: yo.nombre, registradoPorEmail: yo.email, registradoEn: ahora }
@@ -17158,6 +17208,13 @@ export default function App() {
           : p
       )
     );
+  };
+
+  // Palomitas de Producción del día: filas = [{ pedidoId, itemId, pedida }].
+  const marcarHechos = (filas, hecho) => {
+    const porPedido = new Map();
+    filas.forEach((f) => porPedido.set(f.pedidoId, { ...(porPedido.get(f.pedidoId) || {}), [f.itemId]: hecho ? f.pedida : 0 }));
+    guardarPedidos(pedidosRef.current.map((p) => (porPedido.has(p.id) ? { ...p, hechos: { ...(p.hechos || {}), ...porPedido.get(p.id) } } : p)));
   };
 
   const cambiarEstadoPedido = (pedidoId, estado) => {
@@ -18577,8 +18634,8 @@ export default function App() {
 
         {/* key = pantalla: al cambiar de pantalla, la nueva entra suave. */}
         <div className="af-content af-pantalla" key={view}>
-          {view === "hoy" && <HoyView clientes={clientes} pedidosHoy={pedidosHoy} pedidos={pedidos} config={config} nombre={nombreUsuario} onAbrir={irAEditar} onMarcarDevuelta={marcarPaelleraDevuelta} onCambiarEstado={cambiarEstadoPedido} onEnviarAvisoWhatsApp={enviarAvisoWhatsApp} avisosPendientes={avisosPendientes} onNuevoPedido={() => goToNuevoPedido()} onNuevoPresupuesto={() => goToNuevoPresupuesto()} showToast={showToast} onConfirmarTransferencia={confirmarTransferencia} onTransferenciaNoLlego={transferenciaNoLlego} onSaldarPedido={setSaldarId} />}
-          {view === "agenda" && <AgendaView pedidos={pedidos} config={config} onAbrir={irAEditar} onCambiarEstado={cambiarEstadoPedido} onEnviarAvisoWhatsApp={enviarAvisoWhatsApp} avisosPendientes={avisosPendientes} tab={agendaTab} onTab={setAgendaTab} diaEntregados={agendaDia} onDiaEntregados={setAgendaDia} />}
+          {view === "hoy" && <HoyView onMarcarHechos={marcarHechos} clientes={clientes} pedidosHoy={pedidosHoy} pedidos={pedidos} config={config} nombre={nombreUsuario} onAbrir={irAEditar} onMarcarDevuelta={marcarPaelleraDevuelta} onCambiarEstado={cambiarEstadoPedido} onEnviarAvisoWhatsApp={enviarAvisoWhatsApp} avisosPendientes={avisosPendientes} onNuevoPedido={() => goToNuevoPedido()} onNuevoPresupuesto={() => goToNuevoPresupuesto()} showToast={showToast} onConfirmarTransferencia={confirmarTransferencia} onTransferenciaNoLlego={transferenciaNoLlego} onSaldarPedido={setSaldarId} />}
+          {view === "agenda" && <AgendaView onMarcarHechos={marcarHechos} pedidos={pedidos} config={config} onAbrir={irAEditar} onCambiarEstado={cambiarEstadoPedido} onEnviarAvisoWhatsApp={enviarAvisoWhatsApp} avisosPendientes={avisosPendientes} tab={agendaTab} onTab={setAgendaTab} diaEntregados={agendaDia} onDiaEntregados={setAgendaDia} />}
           {view === "buscar" && <BuscarView pedidos={pedidos} config={config} onAbrir={irAEditar} onCambiarEstado={cambiarEstadoPedido} onEnviarAvisoWhatsApp={enviarAvisoWhatsApp} avisosPendientes={avisosPendientes} />}
           {view === "pedidos-web" && <PedidosWebView pendientes={pedidosWeb} recientes={pedidosWebRecientes} onAbrir={setPedidoWebAbierto} pedidos={pedidos} onAbrirPedido={irAEditar} />}
           {view === "mensajes" && (
@@ -19146,32 +19203,49 @@ html { touch-action: manipulation; }
 .af-vr-fecha-alerta { background: hsl(var(--pimenton) / 0.15); color: hsl(var(--pimenton)); }
 .af-vr-fecha-pronto { background: hsl(var(--azafran, 40 90% 50%) / 0.2); }
 .text-pimenton { color: hsl(var(--pimenton)); }
-.af-produccion-box { background: var(--olive-soft); border-radius: var(--radius-md); padding: 12px 16px; margin-top: 8px; }
-.af-produccion-row { display: flex; align-items: baseline; gap: 8px; padding: 4px 0; font-size: var(--text-sm); color: var(--ink); }
-.af-produccion-nota { font-size: var(--text-xs); color: var(--ink-soft); font-style: italic; padding: 4px 0 2px; }
-.af-produccion-nota-inline { font-size: var(--text-xs); color: var(--ink-soft); font-weight: 400; }
-.af-produccion-total { font-weight: 700; border-top: 1px solid rgba(91,112,82,0.25); margin-top: 4px; padding-top: 8px; }
-.af-produccion-total .af-produccion-nombre, .af-produccion-total .af-produccion-valor { font-weight: 700; }
-.af-produccion-paella + .af-produccion-paella { margin-top: 8px; }
-.af-produccion-paella .af-produccion-total { border-top: 0; margin-top: 0; padding-top: 4px; }
-.af-produccion-paella .af-produccion-row:not(.af-produccion-total) { padding-left: 12px; }
-.af-produccion-nombre { flex-shrink: 0; }
-.af-produccion-box > .af-produccion-subtitle:first-child { border-top: 0; margin-top: 0; padding-top: 0; }
-.af-produccion-grande-btn { display: flex; margin: 8px 0 0 auto; }
-.af-produccion-modal { width: 100%; max-width: 40rem; max-height: 92vh; padding: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--surface); border-radius: var(--radius-lg); }
-.af-produccion-modal-cabeza { display: flex; align-items: center; justify-content: space-between; padding: 16px 20px 8px; }
+.af-prod { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; color: var(--ink); }
+.af-prod-parte { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-md); padding: 16px; }
+.af-prod-titulo { display: flex; justify-content: space-between; align-items: baseline; font-family: var(--fuente-titulos); font-weight: 700; font-size: var(--text-lg); margin: 0 0 8px; }
+.af-prod-titulo span { font-variant-numeric: tabular-nums; }
+.af-prod-fila { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; padding: 8px 0; font-size: var(--text-base); }
+.af-prod-fila b { flex-shrink: 0; font-variant-numeric: tabular-nums; }
+.af-prod-fila small { display: block; font-size: var(--text-xs); color: var(--ink-soft); }
+.af-prod-parte > .af-prod-fila + .af-prod-fila, .af-prod-paella + .af-prod-paella { border-top: 1px solid var(--line); }
+.af-prod-paella { padding: 4px 0 12px; }
+.af-prod-paella .af-prod-fila { font-weight: 600; }
+.af-prod-pastillas { display: flex; flex-wrap: wrap; gap: 8px; }
+.af-prod-pastilla { border-radius: 999px; padding: 4px 12px; font-size: var(--text-sm); background: hsl(var(--primary) / 0.1); color: var(--ink); white-space: nowrap; }
+.af-prod-pastilla.es-suelta { background: none; box-shadow: inset 0 0 0 1px var(--line); }
+.af-prod-pastilla.es-cambio { background: hsl(var(--pimenton) / 0.1); color: hsl(var(--pimenton)); }
+.af-prod-pastilla.es-lista { background: hsl(var(--exito) / 0.14); color: var(--olive); }
+button.af-prod-fila { width: 100%; text-align: left; cursor: pointer; }
+.af-prod-fila b { display: inline-flex; align-items: center; gap: 4px; }
+.af-prod-fila.es-hecha { color: var(--olive); }
+.af-prod-ir { color: var(--ink-soft); }
+.af-prod-hoja { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; background: var(--surface); transition: transform 0.32s cubic-bezier(0.32, 0.72, 0, 1), visibility 0.32s; }
+.af-prod-detalle { position: absolute; inset: 0; transform: translateX(100%); visibility: hidden; }
+.con-detalle .af-prod-detalle { transform: none; visibility: visible; }
+.con-detalle .af-prod-principal { transform: translateX(-24%); }
+.af-prod-orden { display: flex; align-items: flex-start; gap: 12px; padding: 12px 0; cursor: pointer; font-size: var(--text-base); }
+.af-prod-orden + .af-prod-orden { border-top: 1px solid var(--line); }
+.af-prod-orden-datos { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.af-prod-orden small { font-size: var(--text-sm); color: var(--ink-soft); }
+.af-prod-orden em { font-style: normal; font-size: var(--text-sm); color: hsl(var(--pimenton)); white-space: pre-line; }
+.af-prod-orden > b { flex-shrink: 0; font-variant-numeric: tabular-nums; }
+.af-prod-orden.es-hecha .af-prod-orden-quien, .af-prod-orden.es-hecha > b { color: var(--ink-soft); text-decoration: line-through; }
+@media (prefers-reduced-motion: reduce) { .af-prod-hoja { transition: none; } }
+.af-prod-sueltas { margin: 0; border-top: 1px solid var(--line); padding-top: 12px; font-size: var(--text-sm); color: var(--ink-soft); }
+.af-prod-sueltas b { color: var(--ink); font-weight: 600; }
+.af-prod-cuadros { display: grid; grid-template-columns: repeat(auto-fit, minmax(88px, 1fr)); gap: 8px; }
+.af-prod-cuadro { display: flex; flex-direction: column; align-items: center; text-align: center; border: 1px solid var(--line); border-radius: var(--radius-md); padding: 12px 8px; font-size: var(--text-sm); }
+.af-prod-cuadro b { font-size: var(--text-xl); }
+.af-prod-cuadro small { font-size: var(--text-xs); color: var(--ink-soft); }
+.af-produccion-modal { width: 100%; max-width: 40rem; max-height: min(88vh, calc(var(--alto-visible, 100dvh) - 32px)); min-height: min(60vh, 480px); padding: 0; position: relative; display: flex; flex-direction: column; overflow: hidden; overflow: clip; background: var(--surface); border-radius: var(--radius-xl); }
+.af-produccion-modal-cabeza { display: flex; align-items: center; gap: 8px; justify-content: space-between; padding: 16px 20px 8px; }
 .af-produccion-modal-titulo { display: flex; align-items: center; gap: 8px; font-family: var(--fuente-titulos); font-weight: 700; font-size: var(--text-lg); color: var(--ink); }
+.af-produccion-modal-dia { font-size: var(--text-sm); color: var(--ink-soft); }
 .af-produccion-modal-x { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 999px; color: var(--ink-soft); }
 .af-produccion-modal-cuerpo { overflow-y: auto; padding: 0 16px 20px; }
-.af-produccion-modal .af-produccion-row, .af-produccion-modal .af-produccion-cambio-linea, .af-produccion-modal .af-produccion-cambio-titulo { font-size: var(--text-base); }
-.af-produccion-aviso { color: hsl(var(--pimenton)); font-weight: 700; }
-.af-produccion-cambio { background: var(--surface); border-radius: var(--radius-sm, 8px); padding: 8px 12px; margin-top: 8px; border-left: 3px solid hsl(var(--pimenton)); }
-.af-produccion-cambio-titulo { font-weight: 700; font-size: var(--text-sm); color: var(--ink); }
-.af-produccion-cambio-linea { font-size: var(--text-sm); color: var(--ink); margin-top: 2px; }
-.af-produccion-cambio-quien { font-size: var(--text-xs); color: var(--ink-soft); margin-top: 4px; }
-.af-produccion-puntos { flex: 1 1 auto; min-width: 12px; border-bottom: 1.5px dotted var(--ink-soft); opacity: 0.45; margin-bottom: 4px; }
-.af-produccion-valor { flex-shrink: 0; font-weight: 700; font-family: var(--fuente-titulos); color: var(--olive); }
-.af-produccion-subtitle { font-family: var(--fuente-titulos); font-weight: 700; font-size: var(--text-2xs); text-transform: uppercase; letter-spacing: 0.05em; color: var(--ink-soft); margin: 12px 0 2px; padding-top: 8px; border-top: 1px dashed rgba(91,112,82,0.3); }
 
 /* Método de pago */
 .af-metodo-row { display: flex; gap: 8px; margin-top: 12px; }
