@@ -157,7 +157,7 @@ Deno.serve(async (req) => {
   // El 24 y el 31 de diciembre no hay servicio a domicilio (17 dic 2026, igual que en la página).
   const sinDomicilio = (dia: string) => ["12-24", "12-31"].includes(dia.slice(5));
   // Días llenos y días de solo bacalao y croquetas (20 dic 2026, igual que en la página).
-  const diaLleno = ["2026-12-20"].includes(fecha);
+  const diaLleno = ["2026-12-20", "2026-12-23", "2026-12-24", "2026-12-25"].includes(fecha);
   const soloBacalao = ["2026-12-23", "2026-12-24"].includes(fecha);
   const AVISO_BACALAO = "Para el 23 y 24 de diciembre solo tenemos bacalao y croquetas. Quita lo demás del pedido o elige otro día.";
   const falta =
