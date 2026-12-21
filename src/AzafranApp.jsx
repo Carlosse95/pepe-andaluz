@@ -2247,7 +2247,8 @@ const formDePedido = (pedido) => ({
 // 15 dic 2026: el 1 de enero). Un pedido que ya estaba ese día se puede seguir
 // editando; lo que no se puede es meter uno nuevo o moverlo ahí.
 const DIAS_DESCANSO = { "12-25": "El 25 de diciembre", "01-01": "El 1 de enero" };
-// Días llenos (Carlos, 21 dic 2026): mismo candado, solo de este año. También
+// Días llenos (Carlos, 21 dic 2026): no entran pedidos NUEVOS, pero los que ya
+// existen sí se pueden mover ahí (para pasar bacalaos del 24 al 23). También
 // están en la página (menu-web/app.js) y en pedido-web.
 const DIAS_LLENOS = ["2026-12-23", "2026-12-24"];
 const esDiaDescanso = (fecha) => DIAS_LLENOS.includes(fecha) || !!DIAS_DESCANSO[String(fecha || "").slice(5)];
@@ -17838,7 +17839,7 @@ export default function App() {
   const guardarPedidoForm = (opciones) => {
     if (!form.clienteId) { setError("Selecciona o crea un cliente para continuar."); return; }
     if (form.items.length === 0) { setError("Añade al menos una paella o un platillo."); return; }
-    if (esDiaDescanso(form.fecha) && (!form.pedidoId || form.original?.fecha !== form.fecha)) { setError(avisoDescanso(form.fecha)); return; }
+    if (esDiaDescanso(form.fecha) && (!form.pedidoId || (form.original?.fecha !== form.fecha && !DIAS_LLENOS.includes(form.fecha)))) { setError(avisoDescanso(form.fecha)); return; }
     if (form.entrega && !(form.ubicacion || "").trim() && !(form.direccion || "").trim()) { setError("Agrega la ubicación o una referencia para la entrega."); return; }
     if (pedidosSinLeer()) { setError("Todavía no se cargan los pedidos de la nube y no se puede guardar. No cierres esto: revisa tu internet e intenta otra vez en un momento."); return; }
     // Lo ya contestado viaja de una pregunta a la siguiente (y también si se
