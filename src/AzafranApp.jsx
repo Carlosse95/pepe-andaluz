@@ -2247,8 +2247,11 @@ const formDePedido = (pedido) => ({
 // 15 dic 2026: el 1 de enero). Un pedido que ya estaba ese día se puede seguir
 // editando; lo que no se puede es meter uno nuevo o moverlo ahí.
 const DIAS_DESCANSO = { "12-25": "El 25 de diciembre", "01-01": "El 1 de enero" };
-const esDiaDescanso = (fecha) => !!DIAS_DESCANSO[String(fecha || "").slice(5)];
-const avisoDescanso = (fecha) => `${DIAS_DESCANSO[String(fecha || "").slice(5)] || "Ese día"} es día de descanso: no se aceptan pedidos. Elige otro día.`;
+// Días llenos (Carlos, 21 dic 2026): mismo candado, solo de este año. También
+// están en la página (menu-web/app.js) y en pedido-web.
+const DIAS_LLENOS = ["2026-12-23", "2026-12-24"];
+const esDiaDescanso = (fecha) => DIAS_LLENOS.includes(fecha) || !!DIAS_DESCANSO[String(fecha || "").slice(5)];
+const avisoDescanso = (fecha) => DIAS_LLENOS.includes(fecha) ? `El ${Number(fecha.slice(8))} de diciembre ya está lleno: no se aceptan más pedidos. Elige otro día.` : `${DIAS_DESCANSO[String(fecha || "").slice(5)] || "Ese día"} es día de descanso: no se aceptan pedidos. Elige otro día.`;
 // Lo que el formulario le pone al pedido (sin total ni saldo, que se calculan).
 const camposDePedido = (form) => ({
   clienteId: form.clienteId,

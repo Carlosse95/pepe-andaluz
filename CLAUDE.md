@@ -217,7 +217,7 @@ función solo aceptan 09:00–20:00. Desde el 7 dic 2026, para hoy mismo solo
 paellas, croquetas, alioli, bacalao, fabada y menudo (por nombre, en `pideAnticipo`; los
 tres últimos solo si ya están hechos, lo confirma el negocio), y con 45 minutos mínimo;
 todo lo demás se pide con 24 horas completas. El 24 y el 31 de diciembre se entrega solo hasta las 14:00
-(`cierraDe` en la página y el mismo tope en la función; 9 dic 2026). El 25 de diciembre y el 1 de enero no se aceptan pedidos en la página (15 dic 2026); el 1 de enero tampoco en la app (`esDiaDescanso`, Carlos: "día de descanso"). La tortilla española no se vende para el 24 dic 2026 (agotada; regla con fecha fija). Desde el 20 dic 2026 hay días llenos (`DIAS_LLENOS`: 20, 23, 24 y 25 dic; manda sobre los de solo bacalao) y días de solo bacalao y croquetas (`DIAS_SOLO_BACALAO`: 23 y 24 dic 2026). La regla vive en DOS lados
+(`cierraDe` en la página y el mismo tope en la función; 9 dic 2026). El 25 de diciembre y el 1 de enero no se aceptan pedidos en la página (15 dic 2026); el 1 de enero tampoco en la app (`esDiaDescanso`, Carlos: "día de descanso"). La tortilla española no se vende para el 24 dic 2026 (agotada; regla con fecha fija). Desde el 20 dic 2026 hay días llenos (`DIAS_LLENOS`: 20, 23, 24 y 25 dic; el 23 y 24 también en la app, `DIAS_LLENOS` de AzafranApp.jsx; manda sobre los de solo bacalao) y días de solo bacalao y croquetas (`DIAS_SOLO_BACALAO`: 23 y 24 dic 2026). La regla vive en DOS lados
 (`menu-web/app.js` `revisarDia` y `pedido-web`): cambiar los dos. No aplica a
 los pedidos que captura la familia en la app.
 
