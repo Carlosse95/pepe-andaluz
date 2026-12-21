@@ -4120,7 +4120,7 @@ function ProduccionDelDiaBox({ pedidosDelDia, config, enHoy = false, resumen, on
       )}
       <Dialog open={abierta} onOpenChange={setAbierta}>
         <DialogContent
-          className={"af-produccion-modal" + (detalle.visible ? " con-detalle" : "")} overlayClassName="af-modal-overlay-center" aria-label="Producción del día"
+          className={"af-produccion-modal" + (detalle.visible ? " con-detalle" : detalle.clave ? " det-volviendo" : "")} overlayClassName="af-modal-overlay-center" aria-label="Producción del día"
           onEscapeKeyDown={(e) => { if (detalle.visible) { e.preventDefault(); volver(); } }}
         >
           <div className="af-prod-hoja af-prod-principal" inert={detalle.visible ? "" : undefined}>
@@ -19222,10 +19222,19 @@ button.af-prod-fila { width: 100%; text-align: left; cursor: pointer; }
 .af-prod-fila b { display: inline-flex; align-items: center; gap: 4px; }
 .af-prod-fila.es-hecha { color: var(--olive); }
 .af-prod-ir { color: var(--ink-soft); }
-.af-prod-hoja { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; background: var(--surface); transition: transform 0.32s cubic-bezier(0.32, 0.72, 0, 1), visibility 0.32s; }
-.af-prod-detalle { position: absolute; inset: 0; transform: translateX(100%); visibility: hidden; }
-.con-detalle .af-prod-detalle { transform: none; visibility: visible; }
-.con-detalle .af-prod-principal { transform: translateX(-24%); }
+/* Con animaciones y no con "transition": en el celular las transiciones
+   están apagadas dentro de las ventanas (ver .af-modal-overlay, iPhone Duo),
+   y el deslizado se veía de golpe (Carlos, 21 dic 2026). */
+.af-prod-hoja { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; background: var(--surface); }
+.af-prod-detalle { position: absolute; inset: 0; transform: translateX(100%); visibility: hidden; box-shadow: -8px 0 24px -16px rgb(0 0 0 / 0.3); }
+.con-detalle .af-prod-detalle { transform: none; visibility: visible; animation: af-det-entra 0.36s cubic-bezier(0.32, 0.72, 0, 1); }
+.con-detalle .af-prod-principal { transform: translateX(-24%); animation: af-prin-sale 0.36s cubic-bezier(0.32, 0.72, 0, 1); }
+.det-volviendo .af-prod-detalle { animation: af-det-sale 0.3s cubic-bezier(0.32, 0.72, 0, 1); }
+.det-volviendo .af-prod-principal { animation: af-prin-entra 0.3s cubic-bezier(0.32, 0.72, 0, 1); }
+@keyframes af-det-entra { from { transform: translateX(100%); } to { transform: none; } }
+@keyframes af-det-sale { from { transform: none; visibility: visible; } to { transform: translateX(100%); visibility: visible; } }
+@keyframes af-prin-sale { from { transform: none; } to { transform: translateX(-24%); } }
+@keyframes af-prin-entra { from { transform: translateX(-24%); } to { transform: none; } }
 .af-prod-orden { display: flex; align-items: flex-start; gap: 12px; padding: 12px 0; cursor: pointer; font-size: var(--text-base); }
 .af-prod-orden + .af-prod-orden { border-top: 1px solid var(--line); }
 .af-prod-orden-datos { flex: 1; min-width: 0; display: flex; flex-direction: column; }
@@ -19233,7 +19242,7 @@ button.af-prod-fila { width: 100%; text-align: left; cursor: pointer; }
 .af-prod-orden em { font-style: normal; font-size: var(--text-sm); color: hsl(var(--pimenton)); white-space: pre-line; }
 .af-prod-orden > b { flex-shrink: 0; font-variant-numeric: tabular-nums; }
 .af-prod-orden.es-hecha .af-prod-orden-quien, .af-prod-orden.es-hecha > b { color: var(--ink-soft); text-decoration: line-through; }
-@media (prefers-reduced-motion: reduce) { .af-prod-hoja { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .af-prod-hoja { animation: none !important; } }
 .af-prod-sueltas { margin: 0; border-top: 1px solid var(--line); padding-top: 12px; font-size: var(--text-sm); color: var(--ink-soft); }
 .af-prod-sueltas b { color: var(--ink); font-weight: 600; }
 .af-prod-cuadros { display: grid; grid-template-columns: repeat(auto-fit, minmax(88px, 1fr)); gap: 8px; }
