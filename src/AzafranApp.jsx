@@ -3974,8 +3974,23 @@ const redondeo1 = (n) => Math.round(n * 10) / 10;
 const tieneCambios = (it) => (it.extras || []).some((e) => (e.cantidad || 0) > 0) || !!String(it.nota || "").trim();
 const textoExtras = (it) => (it.extras || []).filter((e) => (e.cantidad || 0) > 0)
   .map((e) => `${String(e.nombre || "Extra").trim()}${e.cantidad > 1 ? " ×" + e.cantidad : ""}`).join(", ");
-const notaDelPedido = (p) => String(p.notas || "").split("\n").filter((l) => !/^\s*🌐/.test(l)).join("\n").trim();
-const desgloseProduccion = (pedidosDelDia, config) => {
+// Sin lo que la página pone sola ("Costo de envío: por confirmar…") ni lo que
+// es de cobro ("Paga efectivo"): en la cocina solo estorba (agentes, 21 dic 2026).
+const notaDelPedido = (p) => notaDelCliente(p.notas).split("\n")
+  .filter((l) => !/^\s*(paga|pag[oó]|pagar[aá]|ya pag|anticipo|transfer|efectivo)/i.test(l)).join("\n").trim();
+// Qué se está contando al capturar un platillo. Las croquetas se venden por
+// orden de 6: decía "1 pzas" y alguien nuevo podía poner 6 queriendo decir
+// 6 croquetas (agentes, 21 dic 2026).
+const unidadDeCaptura = (it) => {
+  const n = Number(it.cantidad) || 0;
+  const pz = Number(it.piezasPorUnidad) || 0;
+  if (esMedioKilo(it)) return "de medio kilo";
+  if (pz > 1) return `${n === 1 ? "orden" : "órdenes"} · ${redondeo1(n * pz)} pzas`;
+  const u = String(it.unidad || "").trim().toLowerCase();
+  if (/^[a-záéíóúñ]{2,10}$/.test(u) && u !== "kg") return n === 1 ? u : /s$/.test(u) ? u : u + (/[aeiouáéíóú]$/.test(u) ? "s" : "es");
+  return n === 1 ? "pieza" : "piezas";
+};
+const desgloseProduccion = (pedidosDelDia, config, todosPedidos) => {
   const { platillos, ingredientesUso } = produccionDelDia(pedidosDelDia, config);
   const nombrePaella = (id, it) => (config.paellas || []).find((p) => p.id === id)?.nombre || it?.paellaNombre || "Paella";
 
@@ -4006,7 +4021,7 @@ const desgloseProduccion = (pedidosDelDia, config) => {
     const x = porPaella[it.paellaId] || (porPaella[it.paellaId] = { nombre: nombrePaella(it.paellaId, it), total: 0, porKg: {}, conCambios: {} });
     x.total += it.kg;
     x.porKg[it.kg] = (x.porKg[it.kg] || 0) + 1;
-    if (tieneCambios(it) || notaDelPedido(p)) x.conCambios[it.kg] = (x.conCambios[it.kg] || 0) + 1;
+    if (tieneCambios(it)) x.conCambios[it.kg] = (x.conCambios[it.kg] || 0) + 1;
     apuntarDetalle(`paella|${it.paellaId}`, x.nombre, p, it, it.kg, fmtKg(it.kg));
     apuntarDetalle(`paella|${it.paellaId}|${it.kg}`, `${x.nombre} de ${fmtKg(it.kg)}`, p, it, it.kg, fmtKg(it.kg));
   }));
@@ -4035,12 +4050,16 @@ const desgloseProduccion = (pedidosDelDia, config) => {
     const porKg = medio || String(ex.unidad || "").trim().toLowerCase() === "kg";
     const unidad = porKg ? "kg" : ex.piezasPorUnidad > 0 ? "piezas" : (ex.unidad || "unidad");
     const clave = nombre.toLowerCase() + "|" + unidad;
-    const j = juntos[clave] || (juntos[clave] = { nombre, cant: 0, unidad, medios: 0 });
+    const j = juntos[clave] || (juntos[clave] = { nombre, cant: 0, unidad, medios: 0, crudas: 0, cambios: 0 });
     j.cant += medio ? cant * 0.5 : cant;
     if (medio) j.medios += cant;
     pedidosDelDia.forEach((p) => (p.items || []).forEach((it) => {
       if (it.tipo !== "extra" || it.extraId !== extraId || !(it.cantidad > 0)) return;
       const n = it.cantidad * (medio ? 0.5 : ex.piezasPorUnidad > 0 ? ex.piezasPorUnidad : 1);
+      // Las croquetas crudas se apartan antes de freír: que se vea en el
+      // renglón, no solo al picarle (agentes, 21 dic 2026).
+      if (/crud/i.test(it.nota || "")) j.crudas += n;
+      else if (tieneCambios(it)) j.cambios += 1;
       apuntarDetalle(`platillo|${clave}`, nombre, p, it, n, conUnidad(n, unidad));
     }));
   });
@@ -4050,7 +4069,11 @@ const desgloseProduccion = (pedidosDelDia, config) => {
       const a = avance(`platillo|${clave}`);
       return {
         ...a, nombre: j.nombre, valor: conUnidad(j.cant, j.unidad),
-        nota: a.hechas > 0 && !a.listo ? `faltan ${conUnidad(a.falta, j.unidad)}` : j.medios > 0 ? `incluye ${j.medios} de medio kilo` : "",
+        nota: [
+          a.hechas > 0 && !a.listo ? `faltan ${conUnidad(a.falta, j.unidad)}` : j.medios > 0 ? `incluye ${j.medios} de medio kilo` : "",
+          j.crudas > 0 ? `${redondeo1(j.crudas)} ${j.crudas === 1 ? "cruda" : "crudas"}` : "",
+          j.cambios > 0 ? `${j.cambios} con cambios` : "",
+        ].filter(Boolean).join(" · "),
       };
     });
 
@@ -4065,10 +4088,19 @@ const desgloseProduccion = (pedidosDelDia, config) => {
     .sort((a, b) => b.kg - a.kg).map((x) => ({ nombre: x.nombre, valor: fmtKg(x.kg) }));
 
   const conteoPaelleras = paellerasDelDia(pedidosDelDia, config.paelleras);
+  // Si no alcanzan las que hay (menos las prestadas ahorita), se dice cuántas
+  // faltan: el 24 dic iban 6 de 4 kg y solo hay 4 (agentes, 21 dic 2026).
+  const prestadasAhora = todosPedidos ? estadoDePaelleras(todosPedidos, config.paelleras) : {};
   const paelleras = Object.entries(conteoPaelleras).map(([id, n]) => {
     const t = (config.paelleras || []).find((x) => x.id === id);
+    if (!t) return null;
+    const tienes = Number(t.stock) || 0;
+    const prestadas = prestadasAhora[id]?.prestadas || 0;
+    const falta = n - Math.max(tienes - prestadas, 0);
     // Si la paellera sirve para varios tamaños se dice cuáles ("para 5 a 7 kg").
-    return t ? { nombre: nombrePaellera(t), valor: `${n}`, nota: t.rangoMax > t.rangoMin ? `para ${t.rangoMin} a ${t.rangoMax} kg` : "", orden: t.rangoMin || 0 } : null;
+    const rango = t.rangoMax > t.rangoMin ? `para ${t.rangoMin} a ${t.rangoMax} kg` : "";
+    const aviso = falta > 0 ? `faltan ${falta} · tienes ${tienes}${prestadas ? `, ${prestadas} ${prestadas === 1 ? "prestada" : "prestadas"}` : ""}` : "";
+    return { nombre: nombrePaellera(t), valor: `${n}`, nota: [rango, aviso].filter(Boolean).join(" · "), falta: falta > 0, orden: t.rangoMin || 0 };
   }).filter(Boolean).sort((a, b) => a.orden - b.orden);
   const ingredientes = Object.entries(ingredientesUso).map(([ingId, cant]) => {
     const ing = (config.ingredientes || []).find((i) => i.id === ingId);
@@ -4114,12 +4146,12 @@ const desgloseProduccion = (pedidosDelDia, config) => {
 // Botón "Producción del día" que abre el desglose en una ventana (Carlos,
 // 21 dic 2026: "que se abra en una ventana como todo lo demás"). Se usa en Hoy
 // (enHoy: con la forma de los demás renglones) y en cada día de la Agenda.
-function ProduccionDelDiaBox({ pedidosDelDia, config, enHoy = false, resumen, onMarcarHechos }) {
+function ProduccionDelDiaBox({ pedidosDelDia, todosPedidos, config, enHoy = false, resumen, onMarcarHechos }) {
   const [abierta, setAbierta] = useState(false);
   // Lo que se picó (una paella, un tamaño o un platillo): su lista entra
   // deslizándose. `clave` se queda puesta mientras se va, para que no se vacíe.
   const [detalle, setDetalle] = useState({ clave: "", visible: false });
-  const d = desgloseProduccion(pedidosDelDia, config);
+  const d = desgloseProduccion(pedidosDelDia, config, todosPedidos);
   if (d.paellas.length === 0 && d.platillos.length === 0 && d.paelleras.length === 0) return null;
   const fecha = pedidosDelDia[0]?.fecha;
   const abrir = () => { setDetalle({ clave: "", visible: false }); setAbierta(true); };
@@ -4242,7 +4274,7 @@ function ProduccionDesglose({ d, onVer }) {
           <h4 className="af-prod-titulo">Paelleras que necesitas</h4>
           <div className="af-prod-cuadros">
             {d.paelleras.map((r) => (
-              <div key={r.nombre} className="af-prod-cuadro"><b>{r.valor}</b><span>{r.nombre.replace(/^paellera\s+(de\s+)?/i, "").replace(/^(\d+)\s*kg/i, "de $1 kg")}</span>{r.nota && <small>{r.nota}</small>}</div>
+              <div key={r.nombre} className={"af-prod-cuadro" + (r.falta ? " es-falta" : "")}><b>{r.valor}</b><span>{r.nombre.replace(/^paellera\s+(de\s+)?/i, "").replace(/^(\d+)\s*kg/i, "de $1 kg")}</span>{r.nota && <small>{r.nota}</small>}</div>
             ))}
           </div>
         </section>
@@ -4519,7 +4551,7 @@ function HoyView({ onMarcarHechos, clientes, pedidosHoy, pedidos, config, nombre
               Agenda no necesita esto: su pestaña de pendientes ya deja fuera
               los entregados. */}
           {activosHoy.length > 0 && (
-            <ProduccionDelDiaBox enHoy onMarcarHechos={onMarcarHechos} pedidosDelDia={activosHoy} config={config} resumen={entregadosHoy.length > 0 ? "lo que falta" : undefined} />
+            <ProduccionDelDiaBox enHoy onMarcarHechos={onMarcarHechos} pedidosDelDia={activosHoy} todosPedidos={pedidos} config={config} resumen={entregadosHoy.length > 0 ? "lo que falta" : undefined} />
           )}
 
           {pedidosManiana.length > 0 && (
@@ -4851,7 +4883,7 @@ function AgendaView({ onMarcarHechos, pedidos, config, onAbrir, onCambiarEstado,
             apilado
           >
             {tab === "pendientes" && (
-              <ProduccionDelDiaBox pedidosDelDia={pedidosDelDia} config={config} onMarcarHechos={onMarcarHechos} />
+              <ProduccionDelDiaBox pedidosDelDia={pedidosDelDia} todosPedidos={pedidos} config={config} onMarcarHechos={onMarcarHechos} />
             )}
 
             <div className="af-card-grid">
@@ -8005,6 +8037,17 @@ function LogoDominio({ dominio, children }) {
 // anticipos todavía faltan compras. Los gastos son los de TODO el mes, también
 // los fijos que aún no se pagan (Carlos, 20 dic): así hay un solo resultado.
 const montoGasto = (g) => parseFloat(g.monto) || 0;
+// Lo cobrado de un mes, con UNA sola regla para la tarjeta de Dinero y la
+// gráfica "Ingresos vs. gastos" (antes daban $148,000 y $96,500 para el mismo
+// diciembre; agentes, 21 dic 2026): lo pagado de cada pedido del mes sin pasar
+// de su total, el mes completo, y en un mes ya cerrado lo mayor entre la app y
+// la libreta.
+const cobradoDelMes = (pedidos, historico, mes) => {
+  const app = (pedidos || [])
+    .filter((p) => p.estado !== "cancelado" && p.fecha && p.fecha.slice(0, 7) === mes)
+    .reduce((s, p) => s + Math.min(cobradoDePedido(p), parseFloat(p.total) || 0), 0);
+  return mes >= todayISO().slice(0, 7) ? app : Math.max(app, Number(historico?.[mes]) || 0);
+};
 const sumaGastos = (l) => l.reduce((s, g) => s + montoGasto(g), 0);
 const conSigno = (n) => `${Math.round(n) < 0 ? "−" : ""}${pesos(Math.abs(n))}`;
 
@@ -8043,9 +8086,7 @@ function DineroResumenView({ pedidos, historico, gastos }) {
 
   // Igual que "Ya pagado" de Ventas → Mes: lo pagado de cada pedido, sin
   // pasar de su total; en meses cerrados, la libreta si la app va incompleta.
-  const delMesPedidos = pedidos.filter((p) => p.estado !== "cancelado" && p.fecha && p.fecha.slice(0, 7) === mes);
-  const sumaPagado = (l) => l.reduce((s, p) => s + Math.min(cobradoDePedido(p), parseFloat(p.total) || 0), 0);
-  const pagado = enCurso ? sumaPagado(delMesPedidos) : Math.max(sumaPagado(delMesPedidos), Number(historico?.[mes]) || 0);
+  const pagado = cobradoDelMes(pedidos, historico, mes);
 
   const delMes = gastos.filter((g) => g.fecha && g.fecha.slice(0, 7) === mes);
   const gNegocio = delMes.filter(esDelNegocio), gCasa = delMes.filter((g) => !esDelNegocio(g));
@@ -8474,12 +8515,13 @@ function ReportesView({ onRecordado, pedirGasto = 0, pedidos, historico, onGuard
 
   const gastoPorMes = Array(12).fill(0);
   const familiaPorMes = Array(12).fill(0);
-  const hoyFinanzas = todayISO();
   gastosAnioTodos.forEach((g) => {
     const m = Number(g.fecha.split("-")[1]) - 1;
-    if (m < 0 || m > 11 || g.fecha > hoyFinanzas) return; // lo que aún no se paga no cuenta
-    if (esDelNegocio(g)) gastoPorMes[m] += parseFloat(g.monto) || 0;
-    else familiaPorMes[m] += parseFloat(g.monto) || 0;
+    // El mes completo, igual que la tarjeta de Dinero: los gastos fijos que
+    // faltan pagar también cuentan.
+    if (m < 0 || m > 11) return;
+    if (esDelNegocio(g)) gastoPorMes[m] += montoGasto(g);
+    else familiaPorMes[m] += montoGasto(g);
   });
   // La barra de gastos va partida en dos —negocio y casa— apiladas, no en
   // barras separadas: lo que se quiere ver de un golpe es cuánto de lo que
@@ -8487,7 +8529,7 @@ function ReportesView({ onRecordado, pedirGasto = 0, pedidos, historico, onGuard
   // Con barras aparte hay que sumarlas de cabeza para saber si sobró algo.
   const datosFinanzasMensual = MESES.map((nombre, i) => ({
     mes: nombre.slice(0, 3),
-    ingreso: valorMes(anio, i).valor,
+    ingreso: cobradoDelMes(pedidos, historico, claveMes(anio, i)),
     gasto: gastoPorMes[i],
     casa: familiaPorMes[i],
   }));
@@ -11079,12 +11121,13 @@ function ReportesView({ onRecordado, pedirGasto = 0, pedidos, historico, onGuard
                       cursor={{ fill: "hsl(var(--muted))" }}
                       content={
                         <ChartTooltipContent
-                          valueFormatter={money}
+                          valueFormatter={pesos}
                           labelFormatter={(_, p) => {
                             const d = p?.[0]?.payload;
                             if (!d) return "";
-                            // Lo que quedó después de TODO (negocio y casa).
-                            return `${d.mes} · quedan ${money((d.ingreso || 0) - (d.gasto || 0) - (d.casa || 0))}`;
+                            // Lo que quedó después de TODO (negocio y casa), redondeado
+                            // igual que la tarjeta de Dinero para que digan lo mismo.
+                            return `${d.mes} · quedan ${conSigno(Math.round(d.ingreso || 0) - Math.round(d.gasto || 0) - Math.round(d.casa || 0))}`;
                           }}
                         />
                       }
@@ -15386,7 +15429,7 @@ function NuevoPedidoView({ config, clientes, pedidos = [], form, setForm, onAddC
                         enKilos={porKg}
                         onChange={(v) => (esPaella ? updateKg(it.id, v) : updateCantidad(it.id, v))}
                       />
-                      <span className="text-xs text-muted-foreground">{porKg ? "kg" : "pzas"}</span>
+                      <span className="text-xs text-muted-foreground">{porKg ? "kg" : unidadDeCaptura(it)}</span>
                     </div>
                     <Button variant="ghost" size="icon-sm" aria-label="Quitar" className="text-muted-foreground hover:text-error-fuerte" onClick={() => removeItem(it.id)}>
                       <Trash size={16} />
@@ -19345,6 +19388,8 @@ button.af-prod-fila { width: 100%; text-align: left; cursor: pointer; }
 .af-prod-cuadro { display: flex; flex-direction: column; align-items: center; text-align: center; border: 1px solid var(--line); border-radius: var(--radius-md); padding: 12px 8px; font-size: var(--text-sm); }
 .af-prod-cuadro b { font-size: var(--text-xl); }
 .af-prod-cuadro small { font-size: var(--text-xs); color: var(--ink-soft); }
+.af-prod-cuadro.es-falta { border-color: hsl(var(--pimenton) / 0.5); background: hsl(var(--pimenton) / 0.06); }
+.af-prod-cuadro.es-falta small { color: hsl(var(--pimenton)); font-weight: 600; }
 .af-produccion-modal { width: 100%; max-width: 40rem; max-height: min(88vh, calc(var(--alto-visible, 100dvh) - 32px)); min-height: min(60vh, 480px); padding: 0; position: relative; display: flex; flex-direction: column; overflow: hidden; overflow: clip; background: var(--surface); border-radius: var(--radius-xl); }
 .af-produccion-modal-cabeza { display: flex; align-items: center; gap: 8px; justify-content: space-between; padding: 16px 20px 8px; }
 .af-produccion-modal-titulo { display: flex; align-items: center; gap: 8px; font-family: var(--fuente-titulos); font-weight: 700; font-size: var(--text-lg); color: var(--ink); }
