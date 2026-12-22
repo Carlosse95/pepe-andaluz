@@ -1798,11 +1798,28 @@ const ajustarHechas = (extras, consumo, direccion) =>
 // no el platillo vendido: vender una ración de mayoreo descuenta de las mismas
 // croquetas de jamón. Las piezas por ración salen del platillo que se vendió,
 // que es el que sabe cómo se vende.
+// "Bacalao Medio kilo" sale del mismo bacalao que "Bacalao": cada medio resta
+// 0.5 kg de su cuenta. Antes no restaba nada y el inventario quedaba 0.5 kg
+// arriba por cada medio vendido (Carlos, 22 dic 2026). Solo si el medio no
+// lleva cuenta propia.
+const kiloCompletoDe = (extra, extras) => {
+  if (!extra || !esMedioKilo(extra) || llevaCuentaDeHechas(extra)) return null;
+  const base = quitarMedioKilo(extra.nombre).toLowerCase();
+  return (extras || []).find((e) => e !== extra && !esMedioKilo(e) && llevaCuentaDeHechas(e) && quitarMedioKilo(e.nombre).toLowerCase() === base) || null;
+};
+
 const calcularConsumoHechas = (items, extras) => {
   const consumo = {};
   (items || []).forEach((it) => {
     if (!it || it.tipo === "paella" || !it.extraId) return;
-    const extra = (extras || []).find((e) => e.id === it.extraId);
+    const vendido = (extras || []).find((e) => e.id === it.extraId);
+    const completo = kiloCompletoDe(vendido, extras);
+    if (completo) {
+      const dueno = duenoDeLaCuenta(completo, extras);
+      consumo[dueno.id] = (consumo[dueno.id] || 0) + (Number(it.cantidad) || 0) * 0.5;
+      return;
+    }
+    const extra = vendido;
     if (!llevaCuentaDeHechas(extra)) return;
     const dueno = duenoDeLaCuenta(extra, extras);
     const factor = piezasPorVenta(extra, unidadDeLoHecho(dueno));
