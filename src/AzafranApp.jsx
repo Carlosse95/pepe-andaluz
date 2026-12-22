@@ -17258,10 +17258,18 @@ export default function App() {
   const fotoUsuario = typeof entradaAvatar === "string" ? entradaAvatar : (entradaAvatar?.foto || null);
   const nombrePersonalizado = typeof entradaAvatar === "object" && entradaAvatar?.nombre ? entradaAvatar.nombre.trim() : "";
   const nombreUsuario = nombrePersonalizado || (perfil?.nombre || "").trim() || (perfil?.email ? perfil.email.split("@")[0] : "");
-  // Los días llenos no les aplican al administrador ni a Pepe (Carlos, 22 dic
-  // 2026: "deja bloqueados a todos menos a mí" y luego "desbloquea a Pepe
-  // igual"). Los días de descanso (25 dic, 1 ene) sí les aplican.
-  const saltaDiasLlenos = (fecha) => (perfil?.rol === "admin" || /\bpepe\b/i.test(perfil?.nombre || "")) && DIAS_LLENOS.includes(fecha);
+  // Los días llenos no le aplican al administrador ("deja bloqueados a todos
+  // menos a mí", Carlos, 22 dic 2026). A Pepe solo lo dejan pasar si el
+  // pedido es puro bacalao (kilo o medio kilo), porque todavía hay para
+  // vender. Los días de descanso (25 dic, 1 ene) sí les aplican a todos.
+  const esPepe = /\bpepe\b/i.test(perfil?.nombre || "");
+  const soloBacalao = (items) => (items || []).length > 0 && (items || []).every((it) => {
+    if (!it || it.tipo === "paella") return false;
+    const ex = (config.extras || []).find((e) => e.id === it.extraId);
+    return /^\s*bacalao\b/i.test(String(ex?.nombre || it.nombre || ""));
+  });
+  const saltaDiasLlenos = (fecha, items) => DIAS_LLENOS.includes(fecha) && (perfil?.rol === "admin" || (esPepe && soloBacalao(items)));
+  const avisoDiaLleno = (fecha) => (esPepe && DIAS_LLENOS.includes(fecha) ? `El ${Number(fecha.slice(8))} de diciembre ya está lleno: solo se pueden agregar pedidos de bacalao.` : avisoDescanso(fecha));
   // Quién está usando este aparato: se firma en cada cambio de pedido y de
   // pago, y sirve para no avisarle a uno de sus propios cambios.
   yoRef.current = { nombre: nombreUsuario, email: perfil?.email || "" };
@@ -18039,7 +18047,7 @@ export default function App() {
   const guardarPedidoForm = (opciones) => {
     if (!form.clienteId) { setError("Selecciona o crea un cliente para continuar."); return; }
     if (form.items.length === 0) { setError("Añade al menos una paella o un platillo."); return; }
-    if (esDiaDescanso(form.fecha) && !saltaDiasLlenos(form.fecha) && (!form.pedidoId || (form.original?.fecha !== form.fecha && !DIAS_LLENOS.includes(form.fecha)))) { setError(avisoDescanso(form.fecha)); return; }
+    if (esDiaDescanso(form.fecha) && !saltaDiasLlenos(form.fecha, form.items) && (!form.pedidoId || (form.original?.fecha !== form.fecha && !DIAS_LLENOS.includes(form.fecha)))) { setError(avisoDiaLleno(form.fecha)); return; }
     if (form.entrega && !(form.ubicacion || "").trim() && !(form.direccion || "").trim()) { setError("Agrega la ubicación o una referencia para la entrega."); return; }
     if (pedidosSinLeer()) { setError("Todavía no se cargan los pedidos de la nube y no se puede guardar. No cierres esto: revisa tu internet e intenta otra vez en un momento."); return; }
     // Lo ya contestado viaja de una pregunta a la siguiente (y también si se
@@ -18370,7 +18378,7 @@ export default function App() {
   const convertirEnPedido = () => {
     if (!form.clienteId) { setError("Selecciona o crea un cliente para continuar."); return; }
     if (form.items.length === 0) { setError("Añade al menos una paella o un platillo."); return; }
-    if (esDiaDescanso(form.fecha) && !saltaDiasLlenos(form.fecha)) { setError(avisoDescanso(form.fecha)); return; }
+    if (esDiaDescanso(form.fecha) && !saltaDiasLlenos(form.fecha, form.items)) { setError(avisoDiaLleno(form.fecha)); return; }
     if (form.entrega && !form.ubicacion.trim() && !form.direccion.trim()) { setError("Agrega la ubicación o una referencia para la entrega."); return; }
 
     const total = totalDe(form);
