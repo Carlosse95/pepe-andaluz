@@ -264,3 +264,7 @@ Al abrir o doblar el Duo con el teclado afuera, iOS 27.2 se queda reportando `vi
 ## Producción del día (21 dic 2026)
 
 Se abre en ventana (Hoy y Agenda). Picar un tamaño, una paella o un platillo desliza a la lista de pedidos que lo forman, con palomita. La palomita vive en el pedido: `hechos = { idDelProducto: cantidad }`; cuenta como hecho solo si la cantidad sigue igual. `firmarCambios` no firma un cambio que solo toca `hechos` (así no sale "cambió el pedido" ni va al Historial). Los días llenos (`DIAS_LLENOS` en AzafranApp.jsx) no aceptan pedidos nuevos, pero sí mover ahí uno que ya existe.
+
+## Lo hecho: se escribe el total (22 dic 2026)
+
+El número de cada platillo hecho (Inventario) es lo LIBRE: cada pedido lo descuenta al guardarse. Al ESCRIBIR un número (Existencias o Configurar) se toma como el total que hicieron: `ConfirmarTotalHecho` avisa cuánto está apartado (`apartadoDeHechas`: pedidos de hoy en adelante, sin entregar, que descontaron) y guarda total − apartado. Los botones + / − siguen sumando y restando sin preguntar. "Bacalao Medio kilo" descuenta 0.5 kg del Bacalao (`kiloCompletoDe`).

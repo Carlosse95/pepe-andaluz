@@ -11788,7 +11788,57 @@ const estadoDePaelleras = (pedidos, paelleras) => {
   return porTier;
 };
 
+// Lo hecho que ya está apartado en pedidos que vienen (de hoy en adelante, sin
+// entregar). Esos pedidos ya lo descontaron al guardarse.
+const apartadoDeHechas = (pedidos, extras) => {
+  const hoy = todayISO();
+  const total = {};
+  (pedidos || []).forEach((p) => {
+    if (!p || !p.fecha || p.fecha < hoy || p.estado === "entregado" || p.estado === "cancelado" || p.descontoAlmacen === false) return;
+    Object.entries(calcularConsumoHechas(p.items, extras)).forEach(([id, n]) => {
+      const t = (total[id] = total[id] || { cuanto: 0, pedidos: 0 });
+      t.cuanto = redondeaInv(t.cuanto + n);
+      t.pedidos += 1;
+    });
+  });
+  return total;
+};
+
+// Escribir un número en lo hecho es decir "esto es lo que hicimos". Lo que ya
+// está apartado en pedidos se resta solo y queda lo libre para vender
+// (Carlos, 22 dic 2026: metieron 90 kg de bacalao encima y la app creyó que
+// sobraban 90, cuando 80 ya eran de pedidos). Se avisa antes de guardarlo.
+function ConfirmarTotalHecho({ datos, onCerrar }) {
+  const d = datos || {};
+  const queda = redondeaInv((d.escrito || 0) - (d.apartado || 0));
+  const u = (n) => (d.unidad ? d.unidad(n) : "");
+  return (
+    <AlertDialog open={!!datos} onOpenChange={(abierto) => { if (!abierto) onCerrar(false); }}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogMedia tono="aviso"><ChefHat /></AlertDialogMedia>
+          <AlertDialogTitle>{d.nombre}: {queda < 0 ? `faltan ${-queda} ${u(-queda)}` : `quedan ${queda} ${u(queda)} libres`}</AlertDialogTitle>
+          <AlertDialogDescription>
+            Escribiste <strong className="text-foreground">{d.escrito} {u(d.escrito)}</strong>, pero{" "}
+            <strong className="text-foreground">{d.apartado} {u(d.apartado)}</strong> ya están apartados en{" "}
+            {d.pedidos === 1 ? "1 pedido que viene" : `${d.pedidos} pedidos que vienen`}. Se restan solos y el número
+            queda en <strong className="text-foreground">{queda}</strong>
+            {queda < 0 ? ": lo que falta por hacer." : ": lo libre para vender."}
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancelar</AlertDialogCancel>
+          <AlertDialogAction onClick={() => onCerrar(true)}>Sí, dejar {queda}</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
 function InventarioExistencias({ config, pedidos, onGuardarConfig, onEditar }) {
+  const [porConfirmar, setPorConfirmar] = useState(null);
+  const [reinicio, setReinicio] = useState(0);
+  const apartado = useMemo(() => apartadoDeHechas(pedidos, config?.extras), [pedidos, config?.extras]);
   const [filtro, setFiltro] = useState("todo");
   const [busca, setBusca] = useState("");
   const [copiado, setCopiado] = useState(false);
@@ -11835,7 +11885,7 @@ function InventarioExistencias({ config, pedidos, onGuardarConfig, onEditar }) {
     return Number(x?.stock) || 0;
   };
   const fijar = (it, valor) => {
-    const nuevo = Math.max(0, redondeaInv(valor));
+    const nuevo = it.lista === "extras" ? redondeaInv(valor) : Math.max(0, redondeaInv(valor));
     const base = ultimo.current;
     if (nuevo === redondeaInv(hayAhora(it))) return;
     const siguiente = {
@@ -11846,6 +11896,12 @@ function InventarioExistencias({ config, pedidos, onGuardarConfig, onEditar }) {
     onGuardarConfig(siguiente);
   };
   const sumar = (it, n) => fijar(it, hayAhora(it) + n);
+  // Escribir el número de algo hecho = el total que hicieron (ver ConfirmarTotalHecho).
+  const escribir = (it, v) => {
+    const ap = it.lista === "extras" ? apartado[it.id] : null;
+    if (!ap || !ap.cuanto) return fijar(it, v);
+    setPorConfirmar({ nombre: it.nombre, escrito: redondeaInv(v), apartado: ap.cuanto, pedidos: ap.pedidos, unidad: it.unidad, aplicar: () => fijar(it, v - ap.cuanto) });
+  };
 
   // Lista para mandar por WhatsApp o pegar en notas.
   // Cuánto conviene traer: lo que falta para llegar al doble del mínimo (el
@@ -11875,6 +11931,10 @@ function InventarioExistencias({ config, pedidos, onGuardarConfig, onEditar }) {
 
   return (
     <div>
+      <ConfirmarTotalHecho
+        datos={porConfirmar}
+        onCerrar={(si) => { if (si) porConfirmar?.aplicar(); setPorConfirmar(null); setReinicio((n) => n + 1); }}
+      />
       <div className="mb-4 grid grid-cols-2 gap-3">
         <Card className="p-4">
           <div className="text-2xl font-semibold text-foreground">{items.length}</div>
@@ -11974,9 +12034,9 @@ function InventarioExistencias({ config, pedidos, onGuardarConfig, onEditar }) {
                                 ? `${prestadas} ${prestadas === 1 ? "prestada" : "prestadas"} (${info.quien.join(", ")}) · ${libres} ${plural(libres, "libre")}`
                                 : "Todas en casa";
                             })()
-                          : it.minimo
+                          : (it.lista === "extras" && apartado[it.id]?.cuanto ? `${apartado[it.id].cuanto} ${it.unidad(apartado[it.id].cuanto)} ya apartados en pedidos · ` : "") + (it.minimo
                             ? `Avisa en ${redondeaInv(it.minimo)} ${it.unidad(it.minimo)}${e !== "bien" && sugerido(it) ? ` · ${it.verbo} ${sugerido(it)}` : ""}`
-                            : "Sin aviso"}
+                            : "Sin aviso")}
                       </span>
                     </button>
                     <div className="flex shrink-0 items-center gap-1">
@@ -11984,7 +12044,7 @@ function InventarioExistencias({ config, pedidos, onGuardarConfig, onEditar }) {
                         <CircleMinus size={16} />
                       </Button>
                       <div className="w-16 text-center">
-                        <NumberField value={redondeaInv(it.hay)} min={0} className="af-input h-8 w-full px-1 text-center" onChange={(v) => fijar(it, v)} />
+                        <NumberField key={reinicio} value={redondeaInv(it.hay)} min={it.lista === "extras" ? undefined : 0} className="af-input h-8 w-full px-1 text-center" onChange={(v) => escribir(it, v)} />
                         <span className="block truncate text-2xs text-muted-foreground">{it.unidad(it.hay)}</span>
                       </div>
                       <Button variant="secondary" size="icon-sm" aria-label={`Sumar ${it.paso}`} onClick={() => sumar(it, it.paso)}>
@@ -12027,6 +12087,8 @@ function AjustesView({ seccion = "ajustes", config, onGuardarConfig, datosRespal
   const [familiasAbiertas, setFamiliasAbiertas] = useState({});
   const [ingAbierto, setIngAbierto] = useState(null);
   const [buscarIng, setBuscarIng] = useState("");
+  const [hechoPorConfirmar, setHechoPorConfirmar] = useState(null);
+  const [reinicioHecho, setReinicioHecho] = useState(0);
   const [guardado, setGuardado] = useState(false);
   const [importPreview, setImportPreview] = useState(null);
   const [importError, setImportError] = useState("");
@@ -13068,6 +13130,10 @@ function AjustesView({ seccion = "ajustes", config, onGuardarConfig, datosRespal
             alioli por frasco, el bacalao por kilo. Lo eliges en cada tarjeta.
           </Ayuda>}>
           
+          <ConfirmarTotalHecho
+            datos={hechoPorConfirmar}
+            onCerrar={(si) => { if (si) hechoPorConfirmar?.aplicar(); setHechoPorConfirmar(null); setReinicioHecho((n) => n + 1); }}
+          />
           <div className="af-menu-grid mb-4">
             {/* Solo los que de verdad llevan cuenta. La lista entera del menú
                 no sirve de nada: son quince platillos y se cuentan cuatro.
@@ -13092,6 +13158,14 @@ function AjustesView({ seccion = "ajustes", config, onGuardarConfig, datosRespal
                   ...prev,
                   extras: (prev.extras || []).map((x, j) => (j === i ? { ...x, ...cambios } : x)),
                 }));
+              // Escribir cuántas hay = el total que hicieron; lo apartado en
+              // pedidos se resta solo (ver ConfirmarTotalHecho).
+              const apartadoAqui = apartadoDeHechas(datosRespaldo?.pedidos, draft.extras)[ex.id];
+              const escribirTotal = (v) => {
+                const total = Math.max(0, Number(v) || 0);
+                if (!apartadoAqui?.cuanto) return setEx({ stock: total });
+                setHechoPorConfirmar({ nombre: ex.nombre, escrito: total, apartado: apartadoAqui.cuanto, pedidos: apartadoAqui.pedidos, unidad: (n) => diUnidad(n, unidad), aplicar: () => setEx({ stock: redondeaInv(total - apartadoAqui.cuanto) }) });
+              };
               return (
                 <div key={ex.id || i} className={"af-hecho-fila" + (lleva && hay <= minimo ? " bajo" : "")}>
                   <button
@@ -13167,10 +13241,10 @@ function AjustesView({ seccion = "ajustes", config, onGuardarConfig, datosRespal
                         <div className="flex-1">
                           <div className="af-mini-label">Hay hechas ({unidad})</div>
                           <NumberField
+                            key={reinicioHecho}
                             value={hay}
-                            min={0}
                             className="af-input w-full"
-                            onChange={(v) => setEx({ stock: Math.max(0, Number(v) || 0) })}
+                            onChange={escribirTotal}
                           />
                         </div>
                         <div className="flex-1">
@@ -13192,13 +13266,18 @@ function AjustesView({ seccion = "ajustes", config, onGuardarConfig, datosRespal
                             +{n}
                           </button>
                         ))}
-                        <button className={cn(badgeVariants({ variant: "plain" }), "af-chip-cero")} onClick={() => setEx({ stock: 0 })}>
+                        <button className={cn(badgeVariants({ variant: "plain" }), "af-chip-cero")} onClick={() => escribirTotal(0)}>
                           Se acabaron
                         </button>
                       </div>
                       {unidad === "piezas" && paquete > 1 && hay > 0 && (
                         <p className="af-ink-soft text-xs">
                           Alcanzan para {Math.floor(hay / paquete)} {Math.floor(hay / paquete) === 1 ? "ración" : "raciones"} de {paquete}.
+                        </p>
+                      )}
+                      {apartadoAqui?.cuanto > 0 && (
+                        <p className="af-ink-soft text-xs">
+                          {apartadoAqui.cuanto} {diUnidad(apartadoAqui.cuanto, unidad)} ya apartados en {apartadoAqui.pedidos === 1 ? "1 pedido" : `${apartadoAqui.pedidos} pedidos`} que vienen; este número ya los descuenta. Si escribes cuántas hicieron, se restan solos.
                         </p>
                       )}
                       {hay < 0 && (
