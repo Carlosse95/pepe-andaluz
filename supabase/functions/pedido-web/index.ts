@@ -156,10 +156,11 @@ Deno.serve(async (req) => {
   const hoy = hoyMerida();
   // El 24 y el 31 de diciembre no hay servicio a domicilio (17 dic 2026, igual que en la página).
   const sinDomicilio = (dia: string) => ["12-24", "12-31"].includes(dia.slice(5));
-  // Días llenos y días de solo bacalao y croquetas (20 dic 2026, igual que en la página).
-  const diaLleno = ["2026-12-20", "2026-12-23", "2026-12-24", "2026-12-25"].includes(fecha);
+  // Días llenos y días de solo bacalao (igual que en la página). El 23 y 24 dic
+  // ya no están llenos para el bacalao: todavía hay para vender (22 dic 2026).
+  const diaLleno = ["2026-12-20", "2026-12-25"].includes(fecha);
   const soloBacalao = ["2026-12-23", "2026-12-24"].includes(fecha);
-  const AVISO_BACALAO = "Para el 23 y 24 de diciembre solo tenemos bacalao y croquetas. Quita lo demás del pedido o elige otro día.";
+  const AVISO_BACALAO = "Para el 23 y 24 de diciembre solo aceptamos pedidos de bacalao. Quita lo demás del pedido o elige otro día.";
   const falta =
     nombre.split(" ").filter((x) => x.length > 1).length < 2 ? "Escribe tu nombre completo." :
     !telefonoBien ? (lada === "52" || lada === "1" ? "Revisa tu WhatsApp: deben ser 10 dígitos. Si es de otro país, elige su lada." : "Revisa tu WhatsApp: el número no está completo.") :
@@ -168,8 +169,8 @@ Deno.serve(async (req) => {
     hora < "09:00" || hora > "20:00" ? "Trabajamos de 9:00 a. m. a 8:00 p. m.: elige una hora en ese horario." :
     // Días de descanso: 25 de diciembre y 1 de enero (15 dic 2026, igual que en la página).
     diaLleno ? `${fecha === hoy ? "Por hoy" : "Para ese día"} ya no recibimos más pedidos. Elige otro día.` :
-    fecha.slice(5) === "12-25" ? "El 25 de diciembre no tenemos servicio. Elige otro día." :
-    fecha.slice(5) === "01-01" ? "El 1 de enero no tenemos servicio. Elige otro día." :
+    fecha.slice(5) === "12-25" ? "El 25 de diciembre no laboramos. Elige otro día." :
+    fecha.slice(5) === "01-01" ? "El 1 de enero no laboramos. Elige otro día." :
     // El 24 y el 31 de diciembre, hasta las 2:00 p. m. (igual que en la página).
     ["12-24", "12-31"].includes(fecha.slice(5)) && hora > "14:00" ? `El ${Number(fecha.slice(8))} de diciembre entregamos hasta las 2:00 p. m.: elige una hora más temprano.` :
     fecha === hoy && aMinutos(hora) < aMinutos(horaMerida()) + MINUTOS_PREPARAR - TOLERANCIA ? "Necesitamos al menos 45 minutos para prepararlo: elige una hora más tarde u otro día." :
@@ -239,7 +240,7 @@ Deno.serve(async (req) => {
       if (!x) return responder({ error: "Un platillo de tu pedido ya no está disponible. Revisa tu pedido y envíalo otra vez.", cambio: true }, 409);
       if (cantidad > 100) return responder({ error: `Para más de 100 de ${texto(x.nombre, 80)}, mándanos tu pedido por WhatsApp y con gusto lo vemos.`, whatsapp: true }, 400);
       if (cantidad <= 0 || cantidad % 1 !== 0) return responder({ error: `Revisa la cantidad de ${texto(x.nombre, 80)}.` }, 400);
-      if (soloBacalao && !/^\s*(bacalao|croquetas?)\b/i.test(texto(x.nombre, 80))) return responder({ error: AVISO_BACALAO }, 400);
+      if (soloBacalao && !/^\s*bacalao\b/i.test(texto(x.nombre, 80))) return responder({ error: AVISO_BACALAO }, 400);
       // Tortilla española agotada para el 24 de diciembre de 2026 (15 dic 2026).
       if (fecha === "2026-12-24" && /^\s*tortilla/i.test(texto(x.nombre, 80))) return responder({ error: "Para el 24 de diciembre ya no tenemos tortilla española. Quítala del pedido o elige otro día." }, 400);
       const faltan24 = fecha === hoy || (fecha === masDias(hoy, 1) && aMinutos(hora) < aMinutos(horaMerida()) - TOLERANCIA);
