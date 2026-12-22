@@ -17258,6 +17258,10 @@ export default function App() {
   const fotoUsuario = typeof entradaAvatar === "string" ? entradaAvatar : (entradaAvatar?.foto || null);
   const nombrePersonalizado = typeof entradaAvatar === "object" && entradaAvatar?.nombre ? entradaAvatar.nombre.trim() : "";
   const nombreUsuario = nombrePersonalizado || (perfil?.nombre || "").trim() || (perfil?.email ? perfil.email.split("@")[0] : "");
+  // Los días llenos no le aplican al administrador (Carlos, 22 dic 2026: "deja
+  // bloqueados a todos menos a mí por si tengo que hacer cambios"). Los días de
+  // descanso (25 dic, 1 ene) sí le aplican.
+  const saltaDiasLlenos = (fecha) => perfil?.rol === "admin" && DIAS_LLENOS.includes(fecha);
   // Quién está usando este aparato: se firma en cada cambio de pedido y de
   // pago, y sirve para no avisarle a uno de sus propios cambios.
   yoRef.current = { nombre: nombreUsuario, email: perfil?.email || "" };
@@ -18035,7 +18039,7 @@ export default function App() {
   const guardarPedidoForm = (opciones) => {
     if (!form.clienteId) { setError("Selecciona o crea un cliente para continuar."); return; }
     if (form.items.length === 0) { setError("Añade al menos una paella o un platillo."); return; }
-    if (esDiaDescanso(form.fecha) && (!form.pedidoId || (form.original?.fecha !== form.fecha && !DIAS_LLENOS.includes(form.fecha)))) { setError(avisoDescanso(form.fecha)); return; }
+    if (esDiaDescanso(form.fecha) && !saltaDiasLlenos(form.fecha) && (!form.pedidoId || (form.original?.fecha !== form.fecha && !DIAS_LLENOS.includes(form.fecha)))) { setError(avisoDescanso(form.fecha)); return; }
     if (form.entrega && !(form.ubicacion || "").trim() && !(form.direccion || "").trim()) { setError("Agrega la ubicación o una referencia para la entrega."); return; }
     if (pedidosSinLeer()) { setError("Todavía no se cargan los pedidos de la nube y no se puede guardar. No cierres esto: revisa tu internet e intenta otra vez en un momento."); return; }
     // Lo ya contestado viaja de una pregunta a la siguiente (y también si se
@@ -18366,7 +18370,7 @@ export default function App() {
   const convertirEnPedido = () => {
     if (!form.clienteId) { setError("Selecciona o crea un cliente para continuar."); return; }
     if (form.items.length === 0) { setError("Añade al menos una paella o un platillo."); return; }
-    if (esDiaDescanso(form.fecha)) { setError(avisoDescanso(form.fecha)); return; }
+    if (esDiaDescanso(form.fecha) && !saltaDiasLlenos(form.fecha)) { setError(avisoDescanso(form.fecha)); return; }
     if (form.entrega && !form.ubicacion.trim() && !form.direccion.trim()) { setError("Agrega la ubicación o una referencia para la entrega."); return; }
 
     const total = totalDe(form);
