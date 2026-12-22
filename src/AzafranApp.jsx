@@ -17258,10 +17258,10 @@ export default function App() {
   const fotoUsuario = typeof entradaAvatar === "string" ? entradaAvatar : (entradaAvatar?.foto || null);
   const nombrePersonalizado = typeof entradaAvatar === "object" && entradaAvatar?.nombre ? entradaAvatar.nombre.trim() : "";
   const nombreUsuario = nombrePersonalizado || (perfil?.nombre || "").trim() || (perfil?.email ? perfil.email.split("@")[0] : "");
-  // Los días llenos no le aplican al administrador (Carlos, 22 dic 2026: "deja
-  // bloqueados a todos menos a mí por si tengo que hacer cambios"). Los días de
-  // descanso (25 dic, 1 ene) sí le aplican.
-  const saltaDiasLlenos = (fecha) => perfil?.rol === "admin" && DIAS_LLENOS.includes(fecha);
+  // Los días llenos no les aplican al administrador ni a Pepe (Carlos, 22 dic
+  // 2026: "deja bloqueados a todos menos a mí" y luego "desbloquea a Pepe
+  // igual"). Los días de descanso (25 dic, 1 ene) sí les aplican.
+  const saltaDiasLlenos = (fecha) => (perfil?.rol === "admin" || /\bpepe\b/i.test(perfil?.nombre || "")) && DIAS_LLENOS.includes(fecha);
   // Quién está usando este aparato: se firma en cada cambio de pedido y de
   // pago, y sirve para no avisarle a uno de sus propios cambios.
   yoRef.current = { nombre: nombreUsuario, email: perfil?.email || "" };
