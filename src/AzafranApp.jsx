@@ -1,5 +1,5 @@
 import { dondeVa, irA } from "./vistaVisible.js";
-import React, { useState, useEffect, useLayoutEffect, useRef, useMemo } from "react";
+import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, useDeferredValue } from "react";
 import { flushSync } from "react-dom";
 import { cn } from "@/lib/utils";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -5405,11 +5405,23 @@ function DeudasView({ deudas, onGuardar, showToast }) {
 
 // Lo que se estaba viendo en Buscar y en Clientes: al abrir un pedido desde ahí
 // y regresar, se vuelve a lo mismo. Se olvida al entrar desde el menú.
-const LUGAR = { busqueda: "", cliente: null };
+// `donde`: buscar solo en los pedidos de hoy o en todos (Carlos, 23 dic 2026:
+// "si busco global está muy lento"). Empieza en Hoy.
+const LUGAR = { busqueda: "", cliente: null, donde: "hoy" };
+// Cuántas tarjetas se pintan de golpe: con miles de pedidos, pintar todas
+// las que coinciden era lo que trababa la búsqueda global.
+const BUSCAR_POR_TANDA = 40;
 
 function BuscarView({ pedidos, config, onAbrir, onCambiarEstado, onEnviarAvisoWhatsApp, avisosPendientes }) {
-  const [q, setQ] = useState(LUGAR.busqueda);
-  useEffect(() => { LUGAR.busqueda = q; }, [q]);
+  const [qEscrito, setQ] = useState(LUGAR.busqueda);
+  useEffect(() => { LUGAR.busqueda = qEscrito; }, [qEscrito]);
+  const [donde, setDonde] = useState(LUGAR.donde);
+  useEffect(() => { LUGAR.donde = donde; }, [donde]);
+  const [cuantos, setCuantos] = useState(BUSCAR_POR_TANDA);
+  // Lo tecleado aparece al instante y la búsqueda va detrás, sin trabar el teclado.
+  const q = useDeferredValue(qEscrito);
+  useEffect(() => { setCuantos(BUSCAR_POR_TANDA); }, [q, donde]);
+  const hoy = todayISO();
   const term = normNombre(q);
   // Los dígitos sueltos, para buscar por teléfono aunque se escriba con
   // espacios o guiones: antes "999 279" no encontraba nada porque el teléfono
@@ -5422,10 +5434,11 @@ function BuscarView({ pedidos, config, onAbrir, onCambiarEstado, onEnviarAvisoWh
   const folioBuscado = /^#?\s*\d+$/.test(q.trim()) ? soloNumeros.replace(/^0+/, "") : "";
   const hayLetrasONumeros = claveBusqueda(q).length > 0;
 
-  const resultados =
+  const resultados = useMemo(() =>
     term.length === 0
       ? []
       : pedidos.filter((p) => {
+          if (donde === "hoy" && p.fecha !== hoy) return false;
           const enProductos = p.items.some((it) =>
             normNombre(it.tipo === "paella" ? it.paellaNombre : it.nombre).includes(term)
           );
@@ -5446,12 +5459,15 @@ function BuscarView({ pedidos, config, onAbrir, onCambiarEstado, onEnviarAvisoWh
             (p.folio && folioBuscado && String(p.folio).includes(folioBuscado)) ||
             enProductos
           );
-        });
+        }),
+    // eslint-disable-next-line
+    [pedidos, q, donde, hoy]);
 
-  const ordenados = resultados
+  const ordenados = useMemo(() => resultados
     .slice()
-    .sort((a, b) => (a.fecha + a.hora < b.fecha + b.hora ? 1 : -1));
+    .sort((a, b) => (a.fecha + a.hora < b.fecha + b.hora ? 1 : -1)), [resultados]);
   const totalResultados = ordenados.reduce((a, p) => a + (p.total || 0), 0);
+  const pedidosHoy = useMemo(() => pedidos.filter((p) => p.fecha === hoy).length, [pedidos, hoy]);
 
   return (
     <div>
@@ -5460,22 +5476,40 @@ function BuscarView({ pedidos, config, onAbrir, onCambiarEstado, onEnviarAvisoWh
         <Input
           autoFocus
           className="af-input-search"
-          placeholder="Nombre, teléfono, fecha o platillo..."
-          value={q}
+          placeholder={donde === "hoy" ? "Nombre, teléfono, folio o platillo..." : "Nombre, teléfono, fecha o platillo..."}
+          value={qEscrito}
           onChange={(e) => setQ(e.target.value)}
         />
       </div>
 
+      <div className="af-subtabs mb-4">
+        <Toggle variant="segmento" pressed={donde === "hoy"} onClick={() => setDonde("hoy")}>
+          Solo hoy {pedidosHoy > 0 && <span className="af-dot">{pedidosHoy}</span>}
+        </Toggle>
+        <Toggle variant="segmento" pressed={donde === "todos"} onClick={() => setDonde("todos")}>
+          Todos los pedidos
+        </Toggle>
+      </div>
+
       {term.length === 0 && (
-        <EmptyState icon={<Search size={28} />} title="Busca cualquier pedido" subtitle="Por cliente, teléfono, fecha o tipo de paella." />
+        donde === "hoy"
+          ? <EmptyState icon={<Search size={28} />} title="Busca en los pedidos de hoy" subtitle="Por cliente, teléfono, folio o platillo." />
+          : <EmptyState icon={<Search size={28} />} title="Busca cualquier pedido" subtitle="Por cliente, teléfono, fecha o tipo de paella." />
       )}
 
       {term.length > 0 && ordenados.length === 0 && (
-        <EmptyState
-          icon={<Search size={28} />}
-          title="Sin resultados"
-          subtitle="Prueba con el nombre, el teléfono, el folio, una fecha o el platillo."
-        />
+        donde === "hoy" ? (
+          <>
+            <EmptyState icon={<Search size={28} />} title="Hoy no hay ninguno así" subtitle="Puede ser de otro día." />
+            <Button variant="outline" className="w-full" onClick={() => setDonde("todos")}>Buscar en todos los pedidos</Button>
+          </>
+        ) : (
+          <EmptyState
+            icon={<Search size={28} />}
+            title="Sin resultados"
+            subtitle="Prueba con el nombre, el teléfono, el folio, una fecha o el platillo."
+          />
+        )
       )}
 
       {/* Cuántos salieron y por cuánto: útil al buscar un cliente o un mes. */}
@@ -5486,10 +5520,15 @@ function BuscarView({ pedidos, config, onAbrir, onCambiarEstado, onEnviarAvisoWh
       )}
 
       <div className="af-card-grid">
-        {ordenados.map((p) => (
-          <OrderCard key={p.id} pedido={p} onClick={() => onAbrir(p)} showFecha onCambiarEstado={onCambiarEstado} onEnviarAvisoWhatsApp={onEnviarAvisoWhatsApp} avisoPendiente={avisosPendientes?.[p.id]} mensajes={config?.mensajes} />
+        {ordenados.slice(0, cuantos).map((p) => (
+          <OrderCard key={p.id} pedido={p} onClick={() => onAbrir(p)} showFecha={donde !== "hoy"} onCambiarEstado={onCambiarEstado} onEnviarAvisoWhatsApp={onEnviarAvisoWhatsApp} avisoPendiente={avisosPendientes?.[p.id]} mensajes={config?.mensajes} />
         ))}
       </div>
+      {ordenados.length > cuantos && (
+        <Button variant="outline" className="w-full mt-3" onClick={() => setCuantos((n) => n + BUSCAR_POR_TANDA * 2)}>
+          Ver más ({ordenados.length - cuantos} más)
+        </Button>
+      )}
     </div>
   );
 }
