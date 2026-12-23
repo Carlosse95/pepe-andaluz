@@ -5444,9 +5444,11 @@ function BuscarView({ pedidos, config, onAbrir, onCambiarEstado, onEnviarAvisoWh
   const folioBuscado = /^#?\s*\d+$/.test(q.trim()) ? soloNumeros.replace(/^0+/, "") : "";
   const hayLetrasONumeros = claveBusqueda(q).length > 0;
 
+  // Desde Hoy, con el buscador vacío se ven todos los de hoy: al borrar lo
+  // escrito regresan todos (Carlos, 23 dic 2026).
   const resultados = useMemo(() =>
     term.length === 0
-      ? []
+      ? (donde === "hoy" ? pedidos.filter((p) => p.fecha === hoy) : [])
       : pedidos.filter((p) => {
           if (donde === "hoy" && p.fecha !== hoy) return false;
           const enProductos = p.items.some((it) =>
@@ -5475,7 +5477,8 @@ function BuscarView({ pedidos, config, onAbrir, onCambiarEstado, onEnviarAvisoWh
 
   const ordenados = useMemo(() => resultados
     .slice()
-    .sort((a, b) => (a.fecha + a.hora < b.fecha + b.hora ? 1 : -1)), [resultados]);
+    // Los de hoy por hora, como en Hoy; los de todos los días, lo más nuevo arriba.
+    .sort((a, b) => (donde === "hoy" ? String(a.hora || "").localeCompare(String(b.hora || "")) : a.fecha + a.hora < b.fecha + b.hora ? 1 : -1)), [resultados, donde]);
   const totalResultados = ordenados.reduce((a, p) => a + (p.total || 0), 0);
 
   return (
@@ -5491,9 +5494,9 @@ function BuscarView({ pedidos, config, onAbrir, onCambiarEstado, onEnviarAvisoWh
         />
       </div>
 
-      {term.length === 0 && (
+      {term.length === 0 && ordenados.length === 0 && (
         donde === "hoy"
-          ? <EmptyState icon={<Search size={28} />} title="Busca en los pedidos de hoy" subtitle="Por cliente, teléfono, folio o platillo." />
+          ? <EmptyState icon={<Search size={28} />} title="Hoy no hay pedidos" />
           : <EmptyState icon={<Search size={28} />} title="Busca cualquier pedido" subtitle="Por cliente, teléfono, fecha o tipo de paella." />
       )}
 
