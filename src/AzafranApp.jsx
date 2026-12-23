@@ -1,6 +1,6 @@
 import { dondeVa, irA } from "./vistaVisible.js";
 import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, useDeferredValue } from "react";
-import { flushSync } from "react-dom";
+import { flushSync, createPortal } from "react-dom";
 import { cn } from "@/lib/utils";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -5417,16 +5417,20 @@ function DeudasView({ deudas, onGuardar, showToast }) {
 // Buscar trabaja con los pedidos de HOY (Carlos, 23 dic 2026: "si busco
 // global está muy lento") cuando se abre desde Hoy; desde cualquier otra
 // pantalla busca en todos ("en Hoy que solo busque en hoy, en todo lo demás
-// en general"). `donde` lo recuerda al abrir un pedido y regresar.
-const LUGAR = { busqueda: "", cliente: null, donde: "hoy" };
+// en general"). `donde` lo recuerda al abrir un pedido y regresar, y
+// `reabrirBuscador` vuelve a abrir la barra con lo que se había escrito.
+const LUGAR = { busqueda: "", cliente: null, donde: "hoy", reabrirBuscador: false };
 // Cuántas tarjetas se pintan de golpe: con miles de pedidos, pintar todas
 // las que coinciden era lo que trababa la búsqueda global.
 const BUSCAR_POR_TANDA = 40;
 
-function BuscarView({ pedidos, config, onAbrir, onCambiarEstado, onEnviarAvisoWhatsApp, avisosPendientes }) {
+// La lupa ya no cambia de pantalla: abre una barra flotante encima, con lo
+// de atrás difuminado, como el buscador de Apple (Carlos, 23 dic 2026: "que se
+// abra algo así y ya si escribo algo que cambie la pantalla"). Se monta en el
+// mismo toque de la lupa para que salga el teclado (ver abrirBuscador).
+function BuscadorFlotante({ inputRef, donde, pedidos, config, onCerrar, onAbrir, onCambiarEstado, onEnviarAvisoWhatsApp, avisosPendientes }) {
   const [qEscrito, setQ] = useState(LUGAR.busqueda);
   useEffect(() => { LUGAR.busqueda = qEscrito; }, [qEscrito]);
-  const donde = LUGAR.donde;
   const [cuantos, setCuantos] = useState(BUSCAR_POR_TANDA);
   // Lo tecleado aparece al instante y la búsqueda va detrás, sin trabar el teclado.
   const q = useDeferredValue(qEscrito);
@@ -5444,11 +5448,9 @@ function BuscarView({ pedidos, config, onAbrir, onCambiarEstado, onEnviarAvisoWh
   const folioBuscado = /^#?\s*\d+$/.test(q.trim()) ? soloNumeros.replace(/^0+/, "") : "";
   const hayLetrasONumeros = claveBusqueda(q).length > 0;
 
-  // Desde Hoy, con el buscador vacío se ven todos los de hoy: al borrar lo
-  // escrito regresan todos (Carlos, 23 dic 2026).
   const resultados = useMemo(() =>
     term.length === 0
-      ? (donde === "hoy" ? pedidos.filter((p) => p.fecha === hoy) : [])
+      ? []
       : pedidos.filter((p) => {
           if (donde === "hoy" && p.fecha !== hoy) return false;
           const enProductos = p.items.some((it) =>
@@ -5481,55 +5483,77 @@ function BuscarView({ pedidos, config, onAbrir, onCambiarEstado, onEnviarAvisoWh
     .sort((a, b) => (donde === "hoy" ? String(a.hora || "").localeCompare(String(b.hora || "")) : a.fecha + a.hora < b.fecha + b.hora ? 1 : -1)), [resultados, donde]);
   const totalResultados = ordenados.reduce((a, p) => a + (p.total || 0), 0);
 
-  return (
-    <div>
-      <div className="af-search-wrap mb-4">
-        <Search size={18} className="af-search-icon" />
-        <Input
-          autoFocus
-          className="af-input-search"
-          placeholder={donde === "hoy" ? "Buscar en los pedidos de hoy..." : "Nombre, teléfono, fecha o platillo..."}
-          value={qEscrito}
-          onChange={(e) => setQ(e.target.value)}
-        />
+  const escribiendo = normNombre(qEscrito).length > 0;
+
+  // Lo de atrás no se mueve mientras está abierto, y Esc lo cierra.
+  useEffect(() => {
+    const antes = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const tecla = (e) => { if (e.key === "Escape") onCerrar(); };
+    window.addEventListener("keydown", tecla);
+    return () => { document.body.style.overflow = antes; window.removeEventListener("keydown", tecla); };
+    // eslint-disable-next-line
+  }, []);
+
+  return createPortal(
+    <div className={"af-buscador" + (escribiendo ? " con-resultados" : "")} role="dialog" aria-modal="true" aria-label="Buscar pedidos">
+      <div className="af-buscador-fondo" onClick={onCerrar} />
+      <div className="af-buscador-barra">
+        <label className="af-buscador-pastilla">
+          <Search size={20} className="shrink-0" />
+          {/* "Buscar" en el teclado lo esconde, para ver los resultados completos. */}
+          <input
+            ref={inputRef}
+            type="search"
+            enterKeyHint="search"
+            autoComplete="off"
+            autoCorrect="off"
+            spellCheck={false}
+            placeholder={donde === "hoy" ? "Pedidos de hoy" : "Buscar pedidos"}
+            value={qEscrito}
+            onChange={(e) => setQ(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+          />
+          {qEscrito && (
+            <button type="button" className="af-buscador-borrar" aria-label="Borrar lo escrito" onClick={() => { setQ(""); inputRef.current?.focus({ preventScroll: true }); }}>
+              <CircleX size={18} />
+            </button>
+          )}
+        </label>
+        <button type="button" className="af-buscador-cancelar" onClick={onCerrar}>Cancelar</button>
       </div>
 
-      {term.length === 0 && ordenados.length === 0 && (
-        donde === "hoy"
-          ? <EmptyState icon={<Search size={28} />} title="Hoy no hay pedidos" />
-          : <EmptyState icon={<Search size={28} />} title="Busca cualquier pedido" subtitle="Por cliente, teléfono, fecha o tipo de paella." />
-      )}
+      {escribiendo && (
+        <div className="af-buscador-resultados">
+          <div className="af-buscador-lista">
+            {term.length > 0 && ordenados.length === 0 && (
+              donde === "hoy"
+                ? <EmptyState icon={<Search size={28} />} title="Hoy no hay ninguno así" subtitle="Para buscar en todos los días, abre la lupa desde otra pantalla, como Agenda." />
+                : <EmptyState icon={<Search size={28} />} title="Sin resultados" subtitle="Prueba con el nombre, el teléfono, el folio, una fecha o el platillo." />
+            )}
 
-      {term.length > 0 && ordenados.length === 0 && (
-        donde === "hoy" ? (
-          <EmptyState icon={<Search size={28} />} title="Hoy no hay ninguno así" subtitle="Para buscar en todos los días, abre Buscar desde otra pantalla, como Agenda." />
-        ) : (
-          <EmptyState
-            icon={<Search size={28} />}
-            title="Sin resultados"
-            subtitle="Prueba con el nombre, el teléfono, el folio, una fecha o el platillo."
-          />
-        )
-      )}
+            {/* Cuántos salieron y por cuánto: útil al buscar un cliente o un mes. */}
+            {ordenados.length > 0 && (
+              <div className="af-hint mb-3">
+                {ordenados.length} {ordenados.length === 1 ? "pedido" : "pedidos"} · {money(totalResultados)}
+              </div>
+            )}
 
-      {/* Cuántos salieron y por cuánto: útil al buscar un cliente o un mes. */}
-      {ordenados.length > 0 && (
-        <div className="af-hint mb-3">
-          {ordenados.length} {ordenados.length === 1 ? "pedido" : "pedidos"} · {money(totalResultados)}
+            <div className="af-card-grid">
+              {ordenados.slice(0, cuantos).map((p) => (
+                <OrderCard key={p.id} pedido={p} onClick={() => onAbrir(p)} showFecha={donde !== "hoy"} onCambiarEstado={onCambiarEstado} onEnviarAvisoWhatsApp={onEnviarAvisoWhatsApp} avisoPendiente={avisosPendientes?.[p.id]} mensajes={config?.mensajes} />
+              ))}
+            </div>
+            {ordenados.length > cuantos && (
+              <Button variant="outline" className="w-full mt-3" onClick={() => setCuantos((n) => n + BUSCAR_POR_TANDA * 2)}>
+                Ver más ({ordenados.length - cuantos} más)
+              </Button>
+            )}
+          </div>
         </div>
       )}
-
-      <div className="af-card-grid">
-        {ordenados.slice(0, cuantos).map((p) => (
-          <OrderCard key={p.id} pedido={p} onClick={() => onAbrir(p)} showFecha={donde !== "hoy"} onCambiarEstado={onCambiarEstado} onEnviarAvisoWhatsApp={onEnviarAvisoWhatsApp} avisoPendiente={avisosPendientes?.[p.id]} mensajes={config?.mensajes} />
-        ))}
-      </div>
-      {ordenados.length > cuantos && (
-        <Button variant="outline" className="w-full mt-3" onClick={() => setCuantos((n) => n + BUSCAR_POR_TANDA * 2)}>
-          Ver más ({ordenados.length - cuantos} más)
-        </Button>
-      )}
-    </div>
+    </div>,
+    document.body
   );
 }
 
@@ -15987,6 +16011,9 @@ export default function App() {
 
   const [alertaFranja, setAlertaFranja] = useState(null); // { total, hora } o null
   const [avisoModal, setAvisoModal] = useState(null); // { pedido, tipo } o null
+  // La barra de búsqueda flotante de la lupa.
+  const [buscando, setBuscando] = useState(false);
+  const buscadorRef = useRef(null);
   // Pedidos que se acaban de terminar en Producción del día (todo palomeado):
   // se ofrece avisarle al cliente que ya está listo, de uno en uno.
   const [colaListos, setColaListos] = useState([]);
@@ -17765,7 +17792,8 @@ export default function App() {
     }
     LUGAR.busqueda = "";
     LUGAR.cliente = null;
-    LUGAR.donde = v === "buscar" && view !== "hoy" ? "todos" : "hoy";
+    LUGAR.reabrirBuscador = false;
+    setBuscando(false);
     lugarAntes.current = 0;
     setView(v);
     // Al cambiar de pestaña también se empieza desde arriba, en vez de heredar
@@ -17869,6 +17897,23 @@ export default function App() {
     setTimeout(() => cargarNovedadesRef.current?.(), 2500);
   };
 
+  // La lupa: desde Hoy busca solo en hoy; desde las demás, en todos. El cursor
+  // se pone en el MISMO toque (flushSync) para que en el iPhone salga el teclado.
+  const abrirBuscador = () => {
+    LUGAR.busqueda = "";
+    LUGAR.donde = view === "hoy" ? "hoy" : "todos";
+    LUGAR.reabrirBuscador = false;
+    flushSync(() => setBuscando(true));
+    buscadorRef.current?.focus({ preventScroll: true });
+  };
+  const cerrarBuscador = () => { LUGAR.reabrirBuscador = false; setBuscando(false); };
+  // Al abrir un pedido desde la búsqueda y regresar, la barra vuelve a salir
+  // con lo mismo escrito.
+  const abrirDesdeBuscador = (pedido) => {
+    LUGAR.reabrirBuscador = true;
+    setBuscando(false);
+    irAEditar(pedido);
+  };
   const irAEditar = (pedido) => {
     setForm(formDePedido(pedido));
     setFormModo("pedido");
@@ -18035,6 +18080,13 @@ export default function App() {
     vistaPintada.current = view;
     if (view === "nuevo" && antes !== "nuevo") irA(0);
     else if (antes === "nuevo" && view === formOrigen) irA(lugarAntes.current);
+    if (antes === "nuevo" && view !== "nuevo" && LUGAR.reabrirBuscador) {
+      LUGAR.reabrirBuscador = false;
+      setBuscando(true);
+    }
+    // La pantalla Buscar ya no existe (ahora es la barra flotante): un borrador
+    // viejo que regrese a ella va a Hoy.
+    if (view === "buscar") setView("hoy");
     // eslint-disable-next-line
   }, [view]);
 
@@ -18759,7 +18811,7 @@ export default function App() {
               </span>
               <span className="af-header-title-plain">{titulos[view]}</span>
               <div className="flex items-center gap-1 ml-auto">
-                <Button variant="ghost" size="icon-sm" title="Buscar pedidos" aria-label="Buscar pedidos" onClick={() => irAVista("buscar")}>
+                <Button variant="ghost" size="icon-sm" title="Buscar pedidos" aria-label="Buscar pedidos" onClick={abrirBuscador}>
                   <Search size={20} />
                 </Button>
                 {campana}
@@ -18820,7 +18872,13 @@ export default function App() {
         <div className="af-content af-pantalla" key={view}>
           {view === "hoy" && <HoyView onMarcarHechos={marcarHechos} clientes={clientes} pedidosHoy={pedidosHoy} pedidos={pedidos} config={config} nombre={nombreUsuario} onAbrir={irAEditar} onMarcarDevuelta={marcarPaelleraDevuelta} onCambiarEstado={cambiarEstadoPedido} onEnviarAvisoWhatsApp={enviarAvisoWhatsApp} avisosPendientes={avisosPendientes} onNuevoPedido={() => goToNuevoPedido()} onNuevoPresupuesto={() => goToNuevoPresupuesto()} showToast={showToast} onConfirmarTransferencia={confirmarTransferencia} onTransferenciaNoLlego={transferenciaNoLlego} onSaldarPedido={setSaldarId} />}
           {view === "agenda" && <AgendaView onMarcarHechos={marcarHechos} pedidos={pedidos} config={config} onAbrir={irAEditar} onCambiarEstado={cambiarEstadoPedido} onEnviarAvisoWhatsApp={enviarAvisoWhatsApp} avisosPendientes={avisosPendientes} tab={agendaTab} onTab={setAgendaTab} diaEntregados={agendaDia} onDiaEntregados={setAgendaDia} />}
-          {view === "buscar" && <BuscarView pedidos={pedidos} config={config} onAbrir={irAEditar} onCambiarEstado={cambiarEstadoPedido} onEnviarAvisoWhatsApp={enviarAvisoWhatsApp} avisosPendientes={avisosPendientes} />}
+          {buscando && (
+            <BuscadorFlotante
+              inputRef={buscadorRef} donde={LUGAR.donde} pedidos={pedidos} config={config}
+              onCerrar={cerrarBuscador} onAbrir={abrirDesdeBuscador}
+              onCambiarEstado={cambiarEstadoPedido} onEnviarAvisoWhatsApp={enviarAvisoWhatsApp} avisosPendientes={avisosPendientes}
+            />
+          )}
           {view === "pedidos-web" && <PedidosWebView pendientes={pedidosWeb} recientes={pedidosWebRecientes} onAbrir={setPedidoWebAbierto} pedidos={pedidos} onAbrirPedido={irAEditar} />}
           {view === "mensajes" && (
             <MensajesView
@@ -19789,6 +19847,25 @@ input[type="date"]::-webkit-date-and-time-value { text-align: left; min-height: 
 .af-fieldset-reset:disabled { opacity: 0.55; }
 .af-input-small { width: 100px; text-align: right; }
 .af-input-search { padding-left: 40px; }
+/* Barra de búsqueda flotante (la lupa), estilo Apple: pastilla de vidrio
+   arriba y lo de atrás difuminado. Al escribir, el fondo se vuelve crema y
+   salen los resultados. Debajo de las ventanas (z 60) para que el cobro o el
+   aviso de WhatsApp de una tarjeta salgan encima. */
+.af-buscador { position: fixed; left: 0; right: 0; top: var(--arriba-visible, 0px); height: var(--alto-visible, 100dvh); z-index: 55; display: flex; flex-direction: column; }
+.af-buscador-fondo { position: absolute; inset: 0; background: rgb(33 44 89 / 0.18); -webkit-backdrop-filter: blur(16px) saturate(140%); backdrop-filter: blur(16px) saturate(140%); transition: background-color 0.25s ease; animation: af-bus-aparece 0.2s ease-out; }
+.af-buscador.con-resultados .af-buscador-fondo { background: rgb(243 238 227 / 0.92); }
+.af-buscador-barra { position: relative; display: flex; align-items: center; gap: 12px; width: 100%; max-width: 40rem; margin: 0 auto; padding: calc(env(safe-area-inset-top, 0px) + 12px) 16px 12px; animation: af-bus-baja 0.3s cubic-bezier(0.2, 0.9, 0.3, 1.15); }
+.af-buscador-pastilla { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; height: 52px; padding: 0 16px; border-radius: 999px; background: rgb(255 255 255 / 0.8); -webkit-backdrop-filter: blur(24px) saturate(180%); backdrop-filter: blur(24px) saturate(180%); border: 1px solid rgb(255 255 255 / 0.7); box-shadow: 0 8px 32px rgb(33 44 89 / 0.2), inset 0 1px 0 rgb(255 255 255 / 0.9); color: var(--ink-soft); cursor: text; }
+.af-buscador-pastilla input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: transparent; font-size: 17px; color: var(--ink); -webkit-appearance: none; appearance: none; }
+.af-buscador-pastilla input::placeholder { color: var(--ink-soft); }
+.af-buscador-pastilla input::-webkit-search-cancel-button { -webkit-appearance: none; display: none; }
+.af-buscador-borrar { display: grid; place-items: center; flex-shrink: 0; color: var(--ink-soft); }
+.af-buscador-cancelar { flex-shrink: 0; font-size: 16px; font-weight: 600; color: var(--ink); }
+.af-buscador-resultados { position: relative; flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; animation: af-bus-aparece 0.2s ease-out; }
+.af-buscador-lista { max-width: 40rem; margin: 0 auto; padding: 4px 16px 32px; }
+@keyframes af-bus-aparece { from { opacity: 0; } to { opacity: 1; } }
+@keyframes af-bus-baja { from { opacity: 0; transform: translateY(-12px) scale(0.96); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .af-buscador-fondo, .af-buscador-barra, .af-buscador-resultados { animation: none; } }
 .af-search-wrap { position: relative; }
 .af-search-icon { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--ink-soft); }
 
