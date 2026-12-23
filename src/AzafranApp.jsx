@@ -5415,8 +5415,9 @@ function DeudasView({ deudas, onGuardar, showToast }) {
 // Lo que se estaba viendo en Buscar y en Clientes: al abrir un pedido desde ahí
 // y regresar, se vuelve a lo mismo. Se olvida al entrar desde el menú.
 // Buscar trabaja con los pedidos de HOY (Carlos, 23 dic 2026: "si busco
-// global está muy lento"). Solo si hoy no sale nada se ofrece buscar en
-// los demás días; `donde` recuerda eso al abrir un pedido y regresar.
+// global está muy lento") cuando se abre desde Hoy; desde cualquier otra
+// pantalla busca en todos ("en Hoy que solo busque en hoy, en todo lo demás
+// en general"). `donde` lo recuerda al abrir un pedido y regresar.
 const LUGAR = { busqueda: "", cliente: null, donde: "hoy" };
 // Cuántas tarjetas se pintan de golpe: con miles de pedidos, pintar todas
 // las que coinciden era lo que trababa la búsqueda global.
@@ -5425,12 +5426,11 @@ const BUSCAR_POR_TANDA = 40;
 function BuscarView({ pedidos, config, onAbrir, onCambiarEstado, onEnviarAvisoWhatsApp, avisosPendientes }) {
   const [qEscrito, setQ] = useState(LUGAR.busqueda);
   useEffect(() => { LUGAR.busqueda = qEscrito; }, [qEscrito]);
-  const [donde, setDonde] = useState(LUGAR.donde);
-  useEffect(() => { LUGAR.donde = donde; }, [donde]);
+  const donde = LUGAR.donde;
   const [cuantos, setCuantos] = useState(BUSCAR_POR_TANDA);
   // Lo tecleado aparece al instante y la búsqueda va detrás, sin trabar el teclado.
   const q = useDeferredValue(qEscrito);
-  useEffect(() => { setCuantos(BUSCAR_POR_TANDA); }, [q, donde]);
+  useEffect(() => { setCuantos(BUSCAR_POR_TANDA); }, [q]);
   const hoy = todayISO();
   const term = normNombre(q);
   // Los dígitos sueltos, para buscar por teléfono aunque se escriba con
@@ -5491,13 +5491,6 @@ function BuscarView({ pedidos, config, onAbrir, onCambiarEstado, onEnviarAvisoWh
         />
       </div>
 
-      {donde !== "hoy" && (
-        <div className="af-hint mb-3">
-          Buscando en todos los días ·{" "}
-          <Button variant="link" size="auto" onClick={() => setDonde("hoy")}>Solo hoy</Button>
-        </div>
-      )}
-
       {term.length === 0 && (
         donde === "hoy"
           ? <EmptyState icon={<Search size={28} />} title="Busca en los pedidos de hoy" subtitle="Por cliente, teléfono, folio o platillo." />
@@ -5506,12 +5499,7 @@ function BuscarView({ pedidos, config, onAbrir, onCambiarEstado, onEnviarAvisoWh
 
       {term.length > 0 && ordenados.length === 0 && (
         donde === "hoy" ? (
-          <>
-            <EmptyState icon={<Search size={28} />} title="Hoy no hay ninguno así" subtitle="Puede ser de otro día." />
-            <div className="text-center">
-              <Button variant="link" size="auto" onClick={() => setDonde("todos")}>Buscar en los demás días</Button>
-            </div>
-          </>
+          <EmptyState icon={<Search size={28} />} title="Hoy no hay ninguno así" subtitle="Para buscar en todos los días, abre Buscar desde otra pantalla, como Agenda." />
         ) : (
           <EmptyState
             icon={<Search size={28} />}
@@ -17774,7 +17762,7 @@ export default function App() {
     }
     LUGAR.busqueda = "";
     LUGAR.cliente = null;
-    LUGAR.donde = "hoy";
+    LUGAR.donde = v === "buscar" && view !== "hoy" ? "todos" : "hoy";
     lugarAntes.current = 0;
     setView(v);
     // Al cambiar de pestaña también se empieza desde arriba, en vez de heredar
