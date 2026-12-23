@@ -4142,6 +4142,15 @@ const desgloseProduccion = (pedidosDelDia, config, todosPedidos) => {
   });
   const extras = Object.entries(extrasTotal).sort((a, b) => a[0].localeCompare(b[0])).map(([nombre, n]) => ({ nombre, valor: `${n}` }));
   Object.values(detalles).forEach((g) => g.filas.sort((a, b) => a.hora.localeCompare(b.hora)));
+  // Lo que va hecho, en la misma medida que el renglón de afuera (kg o
+  // piezas), no en pedidos (Carlos, 23 dic 2026: "maneja el mismo formato").
+  Object.entries(detalles).forEach(([clave, g]) => {
+    const partes = clave.split("|");
+    const unidad = partes[0] === "paella" ? "kg" : partes[partes.length - 1];
+    const total = g.filas.reduce((s, f) => s + f.cant, 0);
+    const hecho = g.filas.reduce((s, f) => s + (f.hecho ? f.cant : 0), 0);
+    g.avance = `Llevas ${redondeo1(hecho)} de ${conUnidad(total, unidad)}`;
+  });
   return { detalles, totalPaellas: totalPaellas > 0 ? fmtKg(totalPaellas) : "", paellas, cambios, extras, platillos: platillosLista, paelleras, ingredientes, sueltas };
 };
 
@@ -4189,7 +4198,7 @@ function ProduccionDelDiaBox({ pedidosDelDia, todosPedidos, config, enHoy = fals
               <button className="af-produccion-modal-x" aria-label="Volver a la producción" onClick={volver}><CircleArrowLeft size={24} /></button>
               <div className="min-w-0 flex-1">
                 <div className="af-produccion-modal-titulo">{g?.titulo || ""}</div>
-                {g && <div className="af-produccion-modal-dia">{g.filas.filter((f) => f.hecho).length} de {g.filas.length} {g.filas.length === 1 ? "hecha" : "hechas"}</div>}
+                {g && <div className="af-produccion-modal-dia">{g.avance}</div>}
               </div>
               {cerrar}
             </div>
@@ -5405,8 +5414,9 @@ function DeudasView({ deudas, onGuardar, showToast }) {
 
 // Lo que se estaba viendo en Buscar y en Clientes: al abrir un pedido desde ahí
 // y regresar, se vuelve a lo mismo. Se olvida al entrar desde el menú.
-// `donde`: buscar solo en los pedidos de hoy o en todos (Carlos, 23 dic 2026:
-// "si busco global está muy lento"). Empieza en Hoy.
+// Buscar trabaja con los pedidos de HOY (Carlos, 23 dic 2026: "si busco
+// global está muy lento"). Solo si hoy no sale nada se ofrece buscar en
+// los demás días; `donde` recuerda eso al abrir un pedido y regresar.
 const LUGAR = { busqueda: "", cliente: null, donde: "hoy" };
 // Cuántas tarjetas se pintan de golpe: con miles de pedidos, pintar todas
 // las que coinciden era lo que trababa la búsqueda global.
@@ -5467,7 +5477,6 @@ function BuscarView({ pedidos, config, onAbrir, onCambiarEstado, onEnviarAvisoWh
     .slice()
     .sort((a, b) => (a.fecha + a.hora < b.fecha + b.hora ? 1 : -1)), [resultados]);
   const totalResultados = ordenados.reduce((a, p) => a + (p.total || 0), 0);
-  const pedidosHoy = useMemo(() => pedidos.filter((p) => p.fecha === hoy).length, [pedidos, hoy]);
 
   return (
     <div>
@@ -5476,20 +5485,18 @@ function BuscarView({ pedidos, config, onAbrir, onCambiarEstado, onEnviarAvisoWh
         <Input
           autoFocus
           className="af-input-search"
-          placeholder={donde === "hoy" ? "Nombre, teléfono, folio o platillo..." : "Nombre, teléfono, fecha o platillo..."}
+          placeholder={donde === "hoy" ? "Buscar en los pedidos de hoy..." : "Nombre, teléfono, fecha o platillo..."}
           value={qEscrito}
           onChange={(e) => setQ(e.target.value)}
         />
       </div>
 
-      <div className="af-subtabs mb-4">
-        <Toggle variant="segmento" pressed={donde === "hoy"} onClick={() => setDonde("hoy")}>
-          Solo hoy {pedidosHoy > 0 && <span className="af-dot">{pedidosHoy}</span>}
-        </Toggle>
-        <Toggle variant="segmento" pressed={donde === "todos"} onClick={() => setDonde("todos")}>
-          Todos los pedidos
-        </Toggle>
-      </div>
+      {donde !== "hoy" && (
+        <div className="af-hint mb-3">
+          Buscando en todos los días ·{" "}
+          <Button variant="link" size="auto" onClick={() => setDonde("hoy")}>Solo hoy</Button>
+        </div>
+      )}
 
       {term.length === 0 && (
         donde === "hoy"
@@ -5501,7 +5508,9 @@ function BuscarView({ pedidos, config, onAbrir, onCambiarEstado, onEnviarAvisoWh
         donde === "hoy" ? (
           <>
             <EmptyState icon={<Search size={28} />} title="Hoy no hay ninguno así" subtitle="Puede ser de otro día." />
-            <Button variant="outline" className="w-full" onClick={() => setDonde("todos")}>Buscar en todos los pedidos</Button>
+            <div className="text-center">
+              <Button variant="link" size="auto" onClick={() => setDonde("todos")}>Buscar en los demás días</Button>
+            </div>
           </>
         ) : (
           <EmptyState
@@ -17765,6 +17774,7 @@ export default function App() {
     }
     LUGAR.busqueda = "";
     LUGAR.cliente = null;
+    LUGAR.donde = "hoy";
     lugarAntes.current = 0;
     setView(v);
     // Al cambiar de pestaña también se empieza desde arriba, en vez de heredar
