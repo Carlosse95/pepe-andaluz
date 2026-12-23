@@ -3603,9 +3603,11 @@ function AvisoPendienteModal({ aviso, onEnviar, onEnviarConRecibo, subiendo, onC
     <Dialog open onOpenChange={(abierto) => { if (!abierto) (subiendo ? undefined : onCerrar)?.(); }}>
       <DialogContent className="af-alerta-modal" overlayClassName="af-modal-overlay-center">
         <div className="af-alerta-icon"><MessageCircle size={26} /></div>
-        <div className="af-alerta-titulo">{TITULO_AVISO[tipo] || "Pedido actualizado"}</div>
+        <div className="af-alerta-titulo">{aviso.listo ? "¡Pedido listo!" : TITULO_AVISO[tipo] || "Pedido actualizado"}</div>
         <p className="af-alerta-texto">
-          {tipo === "pago"
+          {aviso.listo
+            ? <>Ya está todo lo de <strong>{pedido.clienteNombre}</strong>. ¿Le avisamos por WhatsApp que su pedido está listo?</>
+            : tipo === "pago"
             ? <>¿Le mandamos su saldo al día a <strong>{pedido.clienteNombre}</strong>?</>
             : tipo === "cambio"
               ? <>Ya le habías avisado de este pedido y cambió. ¿Le mandamos a <strong>{pedido.clienteNombre}</strong> cómo quedó?</>
@@ -3633,7 +3635,7 @@ function AvisoPendienteModal({ aviso, onEnviar, onEnviarConRecibo, subiendo, onC
           onClick={onEnviar}
         >
           <MessageCircle size={15} className="inline mr-1" />
-          {yaSeMando ? "Mandarlo otra vez" : quedoSaldado ? "Solo el mensaje" : "Enviar por WhatsApp"}
+          {yaSeMando ? "Mandarlo otra vez" : quedoSaldado ? "Solo el mensaje" : aviso.listo ? "Avisar por WhatsApp" : "Enviar por WhatsApp"}
         </Button>
         <Button
           variant={yaSeMando && !reciente ? "default" : "secondary"}
@@ -15035,27 +15037,6 @@ function NuevoPedidoView({ config, clientes, pedidos = [], form, setForm, onAddC
     setForm((p) => ({ ...p, abonos: p.abonos.map((a) => (a.id === cobroSolo.id ? { ...a, monto: montoSolo } : a)) }));
     // eslint-disable-next-line
   }, [cobroSolo?.id, montoSolo]);
-  const marcarEstado = (id) => {
-    if (id === form.estado) return;
-    if (id !== "entregado") {
-      setForm((p) => ({ ...p, estado: id, abonos: sinCobroAutomatico(p.abonos) }));
-      return;
-    }
-    // Al entregar, si aún falta saldo, se completa solo (en efectivo, o como
-    // diga la cajita de cobro si estaba abierta; se puede corregir abajo).
-    const escrito = cajaConMonto ? parseFloat(abonoDraft.monto) || 0 : 0;
-    const aMano = escrito > 0 && abonoDraft.monto !== abonoDraft.sugerido;
-    setForm((p) => {
-      let abonos = p.abonos || [];
-      if (aMano) abonos = [...abonos, { id: uid(), monto: escrito, metodo: abonoDraft.metodo }];
-      const faltante = saldoDe(total, sumaAbonos(abonos));
-      if (faltante > 0) abonos = [...abonos, { id: uid(), monto: faltante, metodo: escrito && !aMano ? abonoDraft.metodo : "efectivo", alEntregar: true }];
-      return { ...p, estado: id, abonos };
-    });
-    setMostrarAbono(false);
-    setMostrarOtroMetodo(false);
-    setAbonoDraft({ monto: 0, metodo: "efectivo" });
-  };
   // Si se toca "Guardar" con la cajita de cobro abierta y un monto escrito,
   // ese cobro entra al guardar. Antes se perdía: el pedido se guardaba sin él
   // y la app regresaba a la lista como si nada (le pasó a Pepe, 21 nov 2026).
@@ -15166,30 +15147,11 @@ function NuevoPedidoView({ config, clientes, pedidos = [], form, setForm, onAddC
 
   return (
     <div className="af-form-wrap">
-      {editando && modo === "pedido" && (
-        <div className="af-field">
-          <Label>Estado del pedido</Label>
-          {/* Cápsula de cuatro (como Día/Semana/Mes): todos en un renglón y
-              el elegido resaltado en blanco, sin colores sueltos. */}
-          <div className="grid grid-cols-2 gap-1 rounded-3xl bg-muted p-1 ring-1 ring-foreground/10 min-[360px]:h-11 min-[360px]:grid-cols-4 min-[360px]:rounded-full">
-            {ESTADOS_PEDIDO.map((e) => (
-              <button
-                key={e.id}
-                type="button"
-                aria-pressed={form.estado === e.id}
-                className={cn(
-                  "h-9 truncate rounded-full px-1 text-xs font-semibold text-muted-foreground transition-all min-[360px]:h-auto",
-                  form.estado === e.id && "bg-card text-foreground shadow-sm ring-1 ring-foreground/10"
-                )}
-                onClick={() => marcarEstado(e.id)}
-              >
-                {e.id === "preparacion" ? "Preparando" : e.label}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-
+      {/* Aquí estaba el selector de estado (Pendiente, Preparando, Avisado,
+          Entregado). Se quitó (Carlos, 23 dic 2026): solo contaba al tocar
+          Guardar, y si se cerraba la ventana sin guardar el pedido seguía
+          igual y salía en Producción del día. El estado se cambia afuera,
+          en la tarjeta del pedido, y ahí se guarda al momento. */}
       {modo === "pedido" && notaDelCliente(form.notas) && (
         <div className="af-field">
           <div className="rounded-2xl bg-aviso/10 px-4 py-3 text-sm text-foreground ring-1 ring-aviso/30">
@@ -15986,6 +15948,9 @@ export default function App() {
 
   const [alertaFranja, setAlertaFranja] = useState(null); // { total, hora } o null
   const [avisoModal, setAvisoModal] = useState(null); // { pedido, tipo } o null
+  // Pedidos que se acaban de terminar en Producción del día (todo palomeado):
+  // se ofrece avisarle al cliente que ya está listo, de uno en uno.
+  const [colaListos, setColaListos] = useState([]);
   const [saldarId, setSaldarId] = useState(null); // pedido de "Ya me pagaron"
   const [cobroModal, setCobroModal] = useState(null); // { pedido, faltante } o null
 
@@ -17365,8 +17330,36 @@ export default function App() {
   const marcarHechos = (filas, hecho) => {
     const porPedido = new Map();
     filas.forEach((f) => porPedido.set(f.pedidoId, { ...(porPedido.get(f.pedidoId) || {}), [f.itemId]: hecho ? f.pedida : 0 }));
-    guardarPedidos(pedidosRef.current.map((p) => (porPedido.has(p.id) ? { ...p, hechos: { ...(p.hechos || {}), ...porPedido.get(p.id) } } : p)));
+    const antes = pedidosRef.current;
+    const lista = antes.map((p) => (porPedido.has(p.id) ? { ...p, hechos: { ...(p.hechos || {}), ...porPedido.get(p.id) } } : p));
+    guardarPedidos(lista);
+    // Si con esto quedó hecho TODO un pedido, se ofrece avisarle al cliente
+    // que ya está listo (Carlos, 23 dic 2026: "me facilitarías la vida").
+    // Solo si todavía no se le avisó ni se entregó, y tiene teléfono.
+    if (!hecho) return;
+    const todoHecho = (p) => {
+      const filas = Object.values(desgloseProduccion([p], config).detalles).flatMap((g) => g.filas);
+      return filas.length > 0 && filas.every((f) => f.hecho);
+    };
+    const listos = [...porPedido.keys()].filter((id) => {
+      const p = lista.find((x) => x.id === id);
+      const previo = antes.find((x) => x.id === id);
+      if (!p || !p.clienteTelefono || !["pendiente", "preparacion"].includes(p.estado || "pendiente")) return false;
+      return todoHecho(p) && !(previo && todoHecho(previo));
+    });
+    if (listos.length) setColaListos((c) => [...c, ...listos.filter((id) => !c.includes(id))]);
   };
+  // Se ofrecen de uno en uno, cuando no hay otra pregunta abierta.
+  useEffect(() => {
+    if (avisoModal || cobroModal || colaListos.length === 0) return;
+    const [id, ...resto] = colaListos;
+    setColaListos(resto);
+    const p = pedidosRef.current.find((x) => x.id === id);
+    if (p && p.clienteTelefono && ["pendiente", "preparacion"].includes(p.estado || "pendiente")) {
+      setAvisoModal({ pedido: p, tipo: "avisado", listo: true });
+    }
+    // eslint-disable-next-line
+  }, [avisoModal, cobroModal, colaListos]);
 
   const cambiarEstadoPedido = (pedidoId, estado) => {
     const estadoAnterior = (pedidosRef.current.find((p) => p.id === pedidoId) || {}).estado || "pendiente";
@@ -19067,7 +19060,12 @@ export default function App() {
 
       <AvisoPendienteModal
           aviso={avisoVivo}
-          onEnviar={() => { enviarAvisoWhatsApp(avisoVivo.pedido, avisoVivo.tipo, { abono: avisoVivo.abono }); setAvisoModal(null); }}
+          onEnviar={() => {
+            // Pedido terminado en Producción: al avisar, queda como Avisado.
+            if (avisoVivo.listo) cambiarEstadoPedido(avisoVivo.pedido.id, "avisado");
+            enviarAvisoWhatsApp(avisoVivo.pedido, avisoVivo.tipo, { abono: avisoVivo.abono });
+            setAvisoModal(null);
+          }}
           onEnviarConRecibo={() => enviarReciboWhatsApp(avisoVivo.pedido, avisoVivo.abono)}
           subiendo={subiendoRecibo}
           onCerrar={() => setAvisoModal(null)}
