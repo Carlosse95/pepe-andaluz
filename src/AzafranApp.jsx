@@ -5553,7 +5553,9 @@ function BuscadorFlotante({ inputRef, donde, pedidos, config, onCerrar, onAbrir,
         </div>
       )}
     </div>,
-    document.body
+    // Dentro de la app (como las ventanas): fuera de ella no le llegan los
+    // colores ni el modo oscuro, y el texto no se veía.
+    document.querySelector(".af-app") || document.body
   );
 }
 
@@ -19853,16 +19855,21 @@ input[type="date"]::-webkit-date-and-time-value { text-align: left; min-height: 
    aviso de WhatsApp de una tarjeta salgan encima. */
 .af-buscador { position: fixed; left: 0; right: 0; top: var(--arriba-visible, 0px); height: var(--alto-visible, 100dvh); z-index: 55; display: flex; flex-direction: column; }
 .af-buscador-fondo { position: absolute; inset: 0; background: rgb(33 44 89 / 0.18); -webkit-backdrop-filter: blur(16px) saturate(140%); backdrop-filter: blur(16px) saturate(140%); transition: background-color 0.25s ease; animation: af-bus-aparece 0.2s ease-out; }
-.af-buscador.con-resultados .af-buscador-fondo { background: rgb(243 238 227 / 0.92); }
-.af-buscador-barra { position: relative; display: flex; align-items: center; gap: 12px; width: 100%; max-width: 40rem; margin: 0 auto; padding: calc(env(safe-area-inset-top, 0px) + 12px) 16px 12px; animation: af-bus-baja 0.3s cubic-bezier(0.2, 0.9, 0.3, 1.15); }
-.af-buscador-pastilla { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; height: 52px; padding: 0 16px; border-radius: 999px; background: rgb(255 255 255 / 0.8); -webkit-backdrop-filter: blur(24px) saturate(180%); backdrop-filter: blur(24px) saturate(180%); border: 1px solid rgb(255 255 255 / 0.7); box-shadow: 0 8px 32px rgb(33 44 89 / 0.2), inset 0 1px 0 rgb(255 255 255 / 0.9); color: var(--ink-soft); cursor: text; }
+.af-buscador.con-resultados .af-buscador-fondo { background: color-mix(in srgb, var(--bg) 94%, transparent); }
+.af-buscador-barra { position: relative; display: flex; align-items: center; gap: 12px; width: 100%; max-width: 1180px; margin: 0 auto; padding: calc(env(safe-area-inset-top, 0px) + 12px) 16px 12px; animation: af-bus-baja 0.3s cubic-bezier(0.2, 0.9, 0.3, 1.15); }
+.af-buscador-pastilla { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; height: 52px; padding: 0 16px; border-radius: 999px; background: color-mix(in srgb, var(--surface) 84%, transparent); -webkit-backdrop-filter: blur(24px) saturate(180%); backdrop-filter: blur(24px) saturate(180%); border: 1px solid color-mix(in srgb, var(--ink) 10%, transparent); box-shadow: 0 8px 32px rgb(0 0 0 / 0.2), inset 0 1px 0 rgb(255 255 255 / 0.15); color: var(--ink-soft); cursor: text; }
 .af-buscador-pastilla input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: transparent; font-size: 17px; color: var(--ink); -webkit-appearance: none; appearance: none; }
 .af-buscador-pastilla input::placeholder { color: var(--ink-soft); }
 .af-buscador-pastilla input::-webkit-search-cancel-button { -webkit-appearance: none; display: none; }
 .af-buscador-borrar { display: grid; place-items: center; flex-shrink: 0; color: var(--ink-soft); }
 .af-buscador-cancelar { flex-shrink: 0; font-size: 16px; font-weight: 600; color: var(--ink); }
 .af-buscador-resultados { position: relative; flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; animation: af-bus-aparece 0.2s ease-out; }
-.af-buscador-lista { max-width: 40rem; margin: 0 auto; padding: 4px 16px 32px; }
+/* Mismo ancho que las pantallas de la app: en iPad y compu las tarjetas
+   salían angostas en una franja al centro ("puedes usar toda la pantalla"). */
+.af-buscador-lista { max-width: 1180px; margin: 0 auto; padding: 4px 16px 32px; }
+@media (min-width: 700px) { .af-buscador-barra, .af-buscador-lista { padding-left: 40px; padding-right: 40px; } }
+@media (min-width: 1000px) { .af-buscador-barra, .af-buscador-lista { padding-left: 48px; padding-right: 48px; } }
+@media (min-width: 1440px) { .af-buscador-barra, .af-buscador-lista { max-width: 1560px; padding-left: 56px; padding-right: 56px; } }
 @keyframes af-bus-aparece { from { opacity: 0; } to { opacity: 1; } }
 @keyframes af-bus-baja { from { opacity: 0; transform: translateY(-12px) scale(0.96); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .af-buscador-fondo, .af-buscador-barra, .af-buscador-resultados { animation: none; } }
