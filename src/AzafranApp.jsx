@@ -27,6 +27,7 @@ import { DropdownMenu as MenuS, DropdownMenuContent as MenuSContent, DropdownMen
 import { Field, FieldGroup, FieldLabel, FieldDescription } from "@/components/ui/field";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupText, inputGroupControlClases } from "@/components/ui/input-group";
 import { temaGuardado, guardarTema } from "./tema.js";
+import { anotarError } from "./bitacora.js";
 import { Item, ItemGroup, ItemMedia, ItemContent, ItemTitle, ItemDescription, ItemActions } from "@/components/ui/item";
 import { Ayuda } from "@/components/ayuda";
 import { Seccion } from "@/components/seccion";
@@ -16309,17 +16310,48 @@ export default function App() {
   useEffect(() => {
     if (!nubeActiva) return;
     let cancelado = false;
+    // De quién es el perfil que ya se leyó (para no releerlo en cada renovación).
+    let perfilDe = null;
+    // Cuándo se renovó el permiso en el último minuto, para detectar cadenas.
+    let renovaciones = [];
     obtenerSesion().then(async (s) => {
       if (cancelado) return;
       setSesion(s);
       if (s) {
-        try { setPerfil(await obtenerMiPerfil(s.user.id)); } catch { setPerfil(null); }
+        try { const p = await obtenerMiPerfil(s.user.id); setPerfil(p); if (p) perfilDe = s.user.id; } catch { setPerfil(null); }
       }
       setCargandoSesion(false);
     });
-    const off = alCambiarSesion(async (s) => {
+    const off = alCambiarSesion(async (s, evento) => {
       if (cancelado) return;
       setSesion(s);
+      if (s && evento === "TOKEN_REFRESHED") {
+        // Renovar el permiso NO cambia el perfil, así que no se relee. Antes se
+        // releía, y en el iPad (24 dic 2026) cada lectura disparaba otra
+        // renovación: ~30 seguidas en 10 s, Supabase las frenaba (429) y la app
+        // te sacaba. Si aun así se encadenan, se apunta en la bitácora qué veía
+        // el aparato, para encontrar la causa.
+        const ahora = Date.now();
+        renovaciones = renovaciones.filter((t) => ahora - t < 60000).concat(ahora);
+        if (renovaciones.length === 4) {
+          let guardado = null;
+          let largo = 0;
+          try {
+            for (let i = 0; i < localStorage.length; i++) {
+              const k = localStorage.key(i) || "";
+              const v = localStorage.getItem(k) || "";
+              largo += k.length + v.length;
+              if (k.endsWith("-auth-token")) guardado = JSON.parse(v)?.expires_at ?? null;
+            }
+          } catch { /* sin acceso al almacenamiento */ }
+          anotarError("Renovaciones de sesión en cadena", JSON.stringify({
+            ahora: Math.round(ahora / 1000), expira: s.expires_at ?? null, dura: s.expires_in ?? null,
+            guardadoExpira: guardado, almacenLocal: largo, visible: document.visibilityState,
+            instalada: !!navigator.standalone,
+          }));
+        }
+        if (perfilDe === s.user.id) return;
+      }
       if (s) {
         // Supabase renueva el permiso de entrada cada tanto, y cada renovación
         // pasa por aquí. Si en ese momento falla la lectura del perfil —un
@@ -16329,11 +16361,12 @@ export default function App() {
         // captura y sin que nadie hubiera tocado nada.
         try {
           const p = await obtenerMiPerfil(s.user.id);
-          if (!cancelado && p) setPerfil(p);
+          if (!cancelado && p) { setPerfil(p); perfilDe = s.user.id; }
         } catch (e) {
           console.warn("No se pudo releer el perfil; se conserva el anterior.", e);
         }
       } else {
+        perfilDe = null;
         setPerfil(null);
       }
     });

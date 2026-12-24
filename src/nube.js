@@ -671,8 +671,8 @@ export const obtenerSesion = async () => {
 // mortal que Supabase documenta, y deja TODAS las consultas del aparato
 // colgadas sin error (el iPad, 6 oct 2026). Así nunca se esperan entre sí.
 export const alCambiarSesion = (callback) => {
-  const { data } = supabase.auth.onAuthStateChange((_evento, sesion) => {
-    setTimeout(() => callback(sesion), 0);
+  const { data } = supabase.auth.onAuthStateChange((evento, sesion) => {
+    setTimeout(() => callback(sesion, evento), 0);
   });
   return () => data.subscription.unsubscribe();
 };
