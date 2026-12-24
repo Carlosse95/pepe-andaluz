@@ -2268,6 +2268,17 @@ const DIAS_DESCANSO = { "12-25": "El 25 de diciembre", "01-01": "El 1 de enero" 
 // existen sí se pueden mover ahí (para pasar bacalaos del 24 al 23). También
 // están en la página (menu-web/app.js) y en pedido-web.
 const DIAS_LLENOS = ["2026-12-23", "2026-12-24"];
+// Precio de último momento (Carlos, 24 dic 2026): el 24 y el 31, a quien pide
+// bacalao EL MISMO DÍA se le cobra a $1,200 el kilo. A quien lo pidió con
+// tiempo se le respeta su precio: cada pedido guarda el suyo, así que los ya
+// anotados no cambian. Solo aplica a pedidos NUEVOS con fecha de hoy.
+const BACALAO_KILO_ID = "mspc3lemq94tjf";
+const PRECIO_ULTIMO_MOMENTO = {
+  "2026-12-24": { [BACALAO_KILO_ID]: 1200 },
+  "2026-12-31": { [BACALAO_KILO_ID]: 1200 },
+};
+const precioUltimoMomento = (extraId, fecha) => (fecha && fecha === todayISO() && PRECIO_ULTIMO_MOMENTO[fecha]?.[extraId]) || null;
+const esPrecioDeUltimoMomento = (extraId, precio) => Object.values(PRECIO_ULTIMO_MOMENTO).some((d) => d[extraId] === Number(precio));
 const esDiaDescanso = (fecha) => DIAS_LLENOS.includes(fecha) || !!DIAS_DESCANSO[String(fecha || "").slice(5)];
 const avisoDescanso = (fecha) => DIAS_LLENOS.includes(fecha) ? `El ${Number(fecha.slice(8))} de diciembre ya está lleno: no se aceptan más pedidos. Elige otro día.` : `${DIAS_DESCANSO[String(fecha || "").slice(5)] || "Ese día"} es día de descanso: no se aceptan pedidos. Elige otro día.`;
 // Lo que el formulario le pone al pedido (sin total ni saldo, que se calculan).
@@ -15383,6 +15394,29 @@ function NuevoPedidoView({ config, clientes, pedidos = [], form, setForm, onAddC
 
   const editando = !!form.pedidoId;
 
+  // Precio de último momento: en un pedido NUEVO para hoy (24 o 31 dic) el
+  // bacalao se pone solo a su precio especial, y si cambian la fecha a otro
+  // día regresa al normal. Solo se mueven los que traen el precio normal o el
+  // especial: si alguien puso otro precio a mano, se respeta.
+  useEffect(() => {
+    if (modo !== "pedido" || form.pedidoId) return;
+    setForm((prev) => {
+      let cambio = false;
+      const items = prev.items.map((it) => {
+        if (it.tipo !== "extra" || !Object.values(PRECIO_ULTIMO_MOMENTO).some((d) => d[it.extraId])) return it;
+        const base = Number((config?.extras || []).find((e) => e.id === it.extraId)?.precio) || 0;
+        const quiere = precioUltimoMomento(it.extraId, prev.fecha) || base;
+        const actual = Number(it.precio);
+        if (!quiere || actual === quiere) return it;
+        if (actual !== base && !esPrecioDeUltimoMomento(it.extraId, actual)) return it;
+        cambio = true;
+        return conDescuento({ ...it, precio: quiere });
+      });
+      return cambio ? { ...prev, items } : prev;
+    });
+  }, [form.fecha, form.items, form.pedidoId, modo, config?.extras]);
+  const conPrecioUltimoMomento = !editando && modo === "pedido" && form.items.some((it) => it.tipo === "extra" && precioUltimoMomento(it.extraId, form.fecha) && Number(it.precio) === precioUltimoMomento(it.extraId, form.fecha));
+
   return (
     <div className="af-form-wrap">
       {/* Aquí estaba el selector de estado (Pendiente, Preparando, Avisado,
@@ -15666,6 +15700,9 @@ function NuevoPedidoView({ config, clientes, pedidos = [], form, setForm, onAddC
         <button className="af-add-item-btn mt-2" onClick={() => setMostrarPicker(true)}>
           <CirclePlus size={16} /> Agregar ítem
         </button>
+        {conPrecioUltimoMomento && (
+          <div className="af-hint mt-2">Pedido de último momento: el bacalao va a {money(precioUltimoMomento(BACALAO_KILO_ID, form.fecha))} el kilo.</div>
+        )}
         {form.items.length > 0 && (
           <>
             {(envioNum > 0 || recoleccionNum > 0 || ivaNum > 0) && (
