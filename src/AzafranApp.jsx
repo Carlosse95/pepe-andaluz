@@ -3314,6 +3314,7 @@ function FacturadorView({ perfil, onSalir }) {
           <div className="font-bold">{money(g.monto)}</div>
         </div>
         <dl className="af-facturador-datos">
+          <dt>De dónde es</dt><dd>{esDelNegocio(g) ? "Negocio" : "Casa"}</dd>
           <dt>Fecha de compra</dt><dd>{fmtDateHuman(g.fecha)} ({g.fecha})</dd>
           <dt>Total exacto</dt><dd><button type="button" className="af-facturador-copia" onClick={() => copiar(Number(g.monto).toFixed(2), "Total")}>{Number(g.monto).toFixed(2)} <Copy size={14} /></button></dd>
           <dt>Folio del ticket</dt>
@@ -3352,12 +3353,12 @@ function FacturadorView({ perfil, onSalir }) {
         <Card className="p-4 mb-4" aria-label="Instrucciones">
           <h2 className="af-facturador-sub">Cómo pedir las facturas (léelo antes de empezar)</h2>
           <ol className="af-facturador-pasos">
-            <li>Cada tarjeta de abajo es una compra del negocio con su ticket. Empieza por las que vencen antes: ya están ordenadas así.</li>
+            <li>Cada tarjeta de abajo es una compra con su ticket, <b>de la casa o del negocio</b> (lo dice en "De dónde es"). Las dos se facturan igual, con los mismos datos fiscales. Empieza por las que vencen antes: ya están ordenadas así.</li>
             <li>Toca <b>Abrir portal</b>. Se abre la página de facturación de esa tienda.</li>
             <li>En el portal escribe los datos del ticket que pide esa tienda (dice cuáles en "Qué pide el portal"): el folio <b>todo junto, sin espacios</b>, la fecha y el total <b>exacto, con centavos</b>. Si falta algún dato, búscalo en la foto del ticket.</li>
             <li>Llena los datos fiscales <b>exactamente</b> como están en el cuadro "Datos fiscales". Régimen {fiscal.regimen || "626"} ({NOMBRE_REGIMEN[fiscal.regimen] || "Régimen Simplificado de Confianza"}) y uso de CFDI {fiscal.usoCFDI || "G01"} ({NOMBRE_USO_CFDI[fiscal.usoCFDI] || "Adquisición de mercancías"}). Pide que la factura se mande al correo de ese cuadro.</li>
             <li>Cuando el portal confirme que la factura <b>se generó</b>, regresa aquí y toca <b>Ya quedó facturada</b> en esa tarjeta. Desaparece de la lista.</li>
-            <li>Si el portal dice que ese ticket <b>ya se había facturado</b>, también tócala como facturada.</li>
+            <li>Si ya la facturaste antes (en otra vuelta, o el portal dice que ese ticket <b>ya se había facturado</b>), también tócala como <b>Ya quedó facturada</b> para que salga de la lista.</li>
             <li>Si ya venció, el portal no la acepta o falta un dato que no se ve en el ticket, <b>no la marques</b>: déjala como está y sigue con la siguiente. Al terminar, haz una lista de las que no se pudieron y por qué.</li>
             <li>Si un portal pide crear una cuenta, pagar algo o aceptar algo raro, detente y avísale a Carlos antes de seguir.</li>
             <li>Si marcaste una por error, avísale a Carlos: él la regresa desde la app.</li>
