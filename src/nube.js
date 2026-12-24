@@ -706,7 +706,7 @@ export const listarPerfiles = async () => {
 
 // El admin da de alta usuarios desde la app. Se usa un cliente aparte
 // (sin persistir sesión) para que el signUp no cierre la sesión del admin.
-export const crearUsuario = async (email, password, nombre) => {
+export const crearUsuario = async (email, password, nombre, rol = "usuario") => {
   const clienteAlt = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
@@ -716,10 +716,26 @@ export const crearUsuario = async (email, password, nombre) => {
   // El trigger de la base crea el perfil desactivado; el admin lo activa y le pone nombre.
   const { error: e2 } = await supabase
     .from("perfiles")
-    .update({ nombre: nombre || "", activo: true })
+    .update({ nombre: nombre || "", activo: true, rol })
     .eq("user_id", data.user.id);
   if (e2) throw e2;
   return data.user;
+};
+
+/* ------------------------ Cuenta de facturas ------------------------ */
+// La cuenta "solo facturas" no puede leer el almacén (la base se lo niega).
+// Solo tiene estas dos funciones: la lista de compras por facturar con los
+// datos fiscales, y marcar una compra como facturada.
+export const gastosPorFacturar = async () => {
+  const { data, error } = await supabase.rpc("gastos_por_facturar");
+  if (error) throw error;
+  return data || { fiscal: {}, gastos: [] };
+};
+
+export const marcarGastoFacturado = async (id) => {
+  const { data, error } = await supabase.rpc("marcar_gasto_facturado", { p_id: String(id) });
+  if (error) throw error;
+  return !!data;
 };
 
 export const actualizarPerfil = async (userId, cambios) => {

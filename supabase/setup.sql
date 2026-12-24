@@ -95,7 +95,9 @@ security definer set search_path = public
 as $$
   select exists (
     select 1 from public.perfiles
-    where user_id = auth.uid() and activo
+    -- La cuenta "solo facturas" no cuenta como usuario normal (migración
+    -- cuenta_solo_facturas, 23 dic 2026: ahí están sus funciones y reglas).
+    where user_id = auth.uid() and activo and rol <> 'facturas'
   );
 $$;
 

@@ -55,7 +55,7 @@ import {
   listarPedidosWeb, listarPedidosWebRecientes, apartarPedidoWeb, marcarPedidoWeb, suscribirPedidosWeb,
   listarConversaciones, listarMensajes, enviarMensajeWhatsApp,
   marcarConversacionLeida, suscribirBandejaWhatsApp,
-  subirTicket, verTicket, leerTicket, subirRecibo,
+  subirTicket, verTicket, leerTicket, subirRecibo, gastosPorFacturar, marcarGastoFacturado,
   registrarMovimientos, listarMovimientos, pedirAvisos, probarAvisos,
 } from "./nube.js";
 import { toqueAlDeslizar } from "./toquesFirmes.js";
@@ -3238,6 +3238,172 @@ function LoginView({ onEntrar }) {
           </CardFooter>
         </Card>
       </div>
+    </div>
+  );
+}
+
+// ---------- Cuenta "solo facturas" (23 dic 2026) ----------
+// Pantalla única para la cuenta que factura los tickets (la usa un asistente
+// de IA, Muse). No ve pedidos, clientes ni nada más: la base solo le da la
+// lista de compras por facturar y los datos fiscales. Todo va explicado en la
+// misma pantalla porque quien la usa no conoce la app.
+const NOMBRE_REGIMEN = { "626": "Régimen Simplificado de Confianza" };
+const NOMBRE_USO_CFDI = { G01: "Adquisición de mercancías", G03: "Gastos en general" };
+
+function FacturadorView({ perfil, onSalir }) {
+  const [datos, setDatos] = useState(null);
+  const [error, setError] = useState("");
+  const [aviso, setAviso] = useState("");
+  const [fotos, setFotos] = useState({});
+  const [marcando, setMarcando] = useState(null);
+
+  const cargar = async () => {
+    setError("");
+    try { setDatos(await gastosPorFacturar()); } catch (e) { setError("No se pudo cargar la lista: " + (e.message || "error")); }
+  };
+  useEffect(() => { cargar(); }, []);
+
+  const avisar = (t) => { setAviso(t); setTimeout(() => setAviso(""), 2500); };
+  const copiar = (texto, que) => {
+    const hecho = () => avisar(`${que} copiado: ${texto}`);
+    if (navigator.clipboard?.writeText) navigator.clipboard.writeText(String(texto)).then(hecho).catch(() => avisar("No se pudo copiar; escríbelo a mano"));
+    else avisar("No se pudo copiar; escríbelo a mano");
+  };
+  const verFoto = async (g) => {
+    if (fotos[g.id]) { setFotos((f) => ({ ...f, [g.id]: null })); return; }
+    try { setFotos((f) => ({ ...f, [g.id]: "cargando" })); const url = await verTicket(g.ticket); setFotos((f) => ({ ...f, [g.id]: url })); }
+    catch { setFotos((f) => ({ ...f, [g.id]: null })); avisar("No se pudo abrir la foto"); }
+  };
+  const marcar = async (g) => {
+    setMarcando(g.id);
+    try {
+      const ok = await marcarGastoFacturado(g.id);
+      if (!ok) throw new Error("no se encontró");
+      setDatos((d) => ({ ...d, gastos: d.gastos.filter((x) => x.id !== g.id) }));
+      avisar(`Listo: ${g.tienda || "la compra"} del ${fmtDateHuman(g.fecha)} quedó como facturada`);
+    } catch (e) {
+      avisar("No se pudo marcar: " + (e.message || "error"));
+    } finally { setMarcando(null); }
+  };
+
+  const fiscal = datos?.fiscal || {};
+  const filasFiscales = [
+    { et: "RFC", v: fiscal.rfc },
+    { et: "Razón social (nombre)", v: fiscal.razonSocial },
+    { et: "Código postal fiscal", v: fiscal.codigoPostal },
+    { et: "Régimen fiscal", v: fiscal.regimen, nota: NOMBRE_REGIMEN[fiscal.regimen] },
+    { et: "Uso de CFDI", v: fiscal.usoCFDI, nota: NOMBRE_USO_CFDI[fiscal.usoCFDI] },
+    { et: "Correo para recibir la factura", v: fiscal.correo },
+  ];
+
+  const orden = (q) => (q == null ? 9000 : q < 0 ? 9999 : q);
+  const lista = (datos?.gastos || []).map((g) => ({ g: { ...g, folio: limpiarFolio(g.folio), folio2: limpiarFolio(g.folio2) }, info: infoDeTienda(g.tienda), quedan: diasParaFacturar(g) }))
+    .sort((a, b) => orden(a.quedan) - orden(b.quedan) || (a.g.fecha || "").localeCompare(b.g.fecha || ""));
+  const conPortal = lista.filter((x) => x.info && (x.quedan == null || x.quedan >= 0));
+  const vencidas = lista.filter((x) => x.info && x.quedan != null && x.quedan < 0);
+  const sinPortal = lista.filter((x) => !x.info);
+  const plazo = (q) => (q == null ? "" : q < 0 ? `Venció hace ${-q} día${q === -1 ? "" : "s"}` : q === 0 ? "Vence HOY" : q === 1 ? "Vence mañana" : `Vence en ${q} días`);
+
+  const Tarjeta = ({ x }) => {
+    const { g, info, quedan } = x;
+    const foto = fotos[g.id];
+    return (
+      <Card className="p-4 mb-3" data-gasto-id={g.id} aria-label={`Compra en ${g.tienda || "tienda sin nombre"} del ${g.fecha}`}>
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <div className="af-cliente-nombre">{g.tienda || "Tienda sin nombre"}</div>
+          <div className="font-bold">{money(g.monto)}</div>
+        </div>
+        <dl className="af-facturador-datos">
+          <dt>Fecha de compra</dt><dd>{fmtDateHuman(g.fecha)} ({g.fecha})</dd>
+          <dt>Total exacto</dt><dd><button type="button" className="af-facturador-copia" onClick={() => copiar(Number(g.monto).toFixed(2), "Total")}>{Number(g.monto).toFixed(2)} <Copy size={14} /></button></dd>
+          <dt>Folio del ticket</dt>
+          <dd>{g.folio ? <button type="button" className="af-facturador-copia" onClick={() => copiar(g.folio, "Folio")}><code>{g.folio}</code> <Copy size={14} /></button> : <span>No está capturado: léelo en la foto del ticket.</span>}</dd>
+          {g.folio2 && (<><dt>Segundo número</dt><dd><button type="button" className="af-facturador-copia" onClick={() => copiar(g.folio2, "Segundo número")}><code>{g.folio2}</code> <Copy size={14} /></button></dd></>)}
+          {info && (<><dt>Qué pide el portal</dt><dd>{info.pide}</dd></>)}
+          {quedan != null && (<><dt>Plazo</dt><dd className={quedan <= 3 ? "font-bold" : ""}>{plazo(quedan)}</dd></>)}
+          {g.descripcion && (<><dt>Nota</dt><dd>{g.descripcion}</dd></>)}
+        </dl>
+        <div className="flex flex-wrap gap-2 mt-3">
+          {info && <Button asChild variant="outline" size="sm"><a href={info.portal} target="_blank" rel="noopener noreferrer"><Globe /> Abrir portal de {info.nombre}</a></Button>}
+          {g.ticket && <Button variant="outline" size="sm" onClick={() => verFoto(g)}><Receipt /> {foto && foto !== "cargando" ? "Ocultar foto del ticket" : "Ver foto del ticket"}</Button>}
+          <Button size="sm" disabled={marcando === g.id} onClick={() => marcar(g)}><CircleCheck /> {marcando === g.id ? "Guardando…" : "Ya quedó facturada"}</Button>
+        </div>
+        {foto === "cargando" && <div className="af-hint mt-2">Cargando foto…</div>}
+        {foto && foto !== "cargando" && <img src={foto} alt={`Foto del ticket de ${g.tienda || "la compra"} del ${g.fecha}`} className="af-facturador-foto" />}
+      </Card>
+    );
+  };
+
+  return (
+    <div className="af-app af-facturador">
+      <style>{AZAFRAN_CSS}</style>
+      <div className="af-facturador-hoja">
+        <header className="flex items-center justify-between gap-2 mb-4">
+          <div>
+            <h1 className="af-facturador-titulo">Facturas por pedir · Pepe Andaluz</h1>
+            <div className="af-ink-soft text-sm">Cuenta: {perfil?.nombre || perfil?.email} (solo facturas)</div>
+          </div>
+          <div className="flex gap-2">
+            <Button variant="outline" size="sm" onClick={cargar}>Actualizar</Button>
+            <Button variant="secondary" size="sm" onClick={onSalir}>Salir</Button>
+          </div>
+        </header>
+
+        <Card className="p-4 mb-4" aria-label="Instrucciones">
+          <h2 className="af-facturador-sub">Cómo pedir las facturas (léelo antes de empezar)</h2>
+          <ol className="af-facturador-pasos">
+            <li>Cada tarjeta de abajo es una compra del negocio con su ticket. Empieza por las que vencen antes: ya están ordenadas así.</li>
+            <li>Toca <b>Abrir portal</b>. Se abre la página de facturación de esa tienda.</li>
+            <li>En el portal escribe los datos del ticket que pide esa tienda (dice cuáles en "Qué pide el portal"): el folio <b>todo junto, sin espacios</b>, la fecha y el total <b>exacto, con centavos</b>. Si falta algún dato, búscalo en la foto del ticket.</li>
+            <li>Llena los datos fiscales <b>exactamente</b> como están en el cuadro "Datos fiscales". Régimen {fiscal.regimen || "626"} ({NOMBRE_REGIMEN[fiscal.regimen] || "Régimen Simplificado de Confianza"}) y uso de CFDI {fiscal.usoCFDI || "G01"} ({NOMBRE_USO_CFDI[fiscal.usoCFDI] || "Adquisición de mercancías"}). Pide que la factura se mande al correo de ese cuadro.</li>
+            <li>Cuando el portal confirme que la factura <b>se generó</b>, regresa aquí y toca <b>Ya quedó facturada</b> en esa tarjeta. Desaparece de la lista.</li>
+            <li>Si el portal dice que ese ticket <b>ya se había facturado</b>, también tócala como facturada.</li>
+            <li>Si ya venció, el portal no la acepta o falta un dato que no se ve en el ticket, <b>no la marques</b>: déjala como está y sigue con la siguiente. Al terminar, haz una lista de las que no se pudieron y por qué.</li>
+            <li>Si un portal pide crear una cuenta, pagar algo o aceptar algo raro, detente y avísale a Carlos antes de seguir.</li>
+            <li>Si marcaste una por error, avísale a Carlos: él la regresa desde la app.</li>
+          </ol>
+        </Card>
+
+        <Card className="p-4 mb-4" aria-label="Datos fiscales">
+          <h2 className="af-facturador-sub">Datos fiscales (para todas las facturas)</h2>
+          {datos && !fiscal.rfc && <p className="af-error">Faltan los datos fiscales. Avísale a Carlos que los capture en Ajustes → Datos.</p>}
+          <dl className="af-facturador-datos">
+            {filasFiscales.map((f) => (
+              <React.Fragment key={f.et}>
+                <dt>{f.et}</dt>
+                <dd>{f.v ? <button type="button" className="af-facturador-copia" onClick={() => copiar(f.v, f.et)}><code>{f.v}</code> <Copy size={14} /></button> : "—"}{f.nota ? ` · ${f.nota}` : ""}</dd>
+              </React.Fragment>
+            ))}
+          </dl>
+        </Card>
+
+        {error && <p className="af-error mb-4">{error}</p>}
+        {!datos && !error && <div className="af-hint">Cargando compras…</div>}
+        {datos && (
+          <>
+            <h2 className="af-facturador-sub">Por facturar ({conPortal.length})</h2>
+            {conPortal.length === 0 && <p className="af-hint mb-4">No hay compras pendientes con portal. ¡Todo al día!</p>}
+            {conPortal.map((x) => <Tarjeta key={x.g.id} x={x} />)}
+
+            {sinPortal.length > 0 && (
+              <>
+                <h2 className="af-facturador-sub mt-6">Tiendas sin portal conocido ({sinPortal.length})</h2>
+                <p className="af-hint mb-3">Estas tiendas no tienen un portal guardado en la app. Si la tienda da factura, busca en internet "facturación" + el nombre de la tienda y usa solo su página oficial. Si no da factura o no encuentras el portal, déjala y anótala en tu lista para Carlos.</p>
+                {sinPortal.map((x) => <Tarjeta key={x.g.id} x={x} />)}
+              </>
+            )}
+
+            {vencidas.length > 0 && (
+              <>
+                <h2 className="af-facturador-sub mt-6">Ya vencidas ({vencidas.length})</h2>
+                <p className="af-hint mb-3">El plazo de la tienda ya pasó. Puedes intentarlo por si el portal todavía la acepta; si no, déjala sin marcar.</p>
+                {vencidas.map((x) => <Tarjeta key={x.g.id} x={x} />)}
+              </>
+            )}
+          </>
+        )}
+      </div>
+      {aviso && <div role="status" className="af-facturador-aviso">{aviso}</div>}
     </div>
   );
 }
@@ -11664,7 +11830,7 @@ function ReportesView({ onRecordado, pedirGasto = 0, pedidos, historico, onGuard
 
 function UsuariosPanel({ perfil, showToast }) {
   const [usuarios, setUsuarios] = useState(null);
-  const [nuevo, setNuevo] = useState({ nombre: "", email: "", password: "" });
+  const [nuevo, setNuevo] = useState({ nombre: "", email: "", password: "", soloFacturas: false });
   const [creando, setCreando] = useState(false);
   const [errorUsr, setErrorUsr] = useState("");
   // Contraseña nueva para alguien que ya no se acuerda de la suya (p. ej.
@@ -11701,8 +11867,8 @@ function UsuariosPanel({ perfil, showToast }) {
     if (nuevo.password.length < 6) { setErrorUsr("La contraseña debe tener al menos 6 caracteres."); return; }
     setCreando(true);
     try {
-      await crearUsuario(nuevo.email.trim(), nuevo.password, nuevo.nombre.trim());
-      setNuevo({ nombre: "", email: "", password: "" });
+      await crearUsuario(nuevo.email.trim(), nuevo.password, nuevo.nombre.trim(), nuevo.soloFacturas ? "facturas" : "usuario");
+      setNuevo({ nombre: "", email: "", password: "", soloFacturas: false });
       showToast("Usuario creado y activado");
       recargar();
     } catch (e) {
@@ -11739,6 +11905,7 @@ function UsuariosPanel({ perfil, showToast }) {
                 <div className="af-cliente-nombre">
                   {u.nombre || u.email}
                   {u.rol === "admin" && <Chip variant="oro" className="ml-2">Admin</Chip>}
+                  {u.rol === "facturas" && <Chip variant="neutral" className="ml-2">Solo facturas</Chip>}
                   {u.user_id === perfil.user_id && <Chip variant="neutral" className="ml-2">Tú</Chip>}
                 </div>
                 <div className="af-ink-soft text-sm">{u.email}</div>
@@ -11797,8 +11964,13 @@ function UsuariosPanel({ perfil, showToast }) {
         <div className="af-field">
           <Label>Contraseña<Ayuda enLinea>Compártela con la persona; podrá usarla de inmediato.</Ayuda></Label>
           <Input type="text" placeholder="Mínimo 6 caracteres" value={nuevo.password} onChange={(e) => setNuevo({ ...nuevo, password: e.target.value })} />
-          
         </div>
+        {/* Para una cuenta que solo pide facturas (p. ej. un asistente de IA):
+            no ve pedidos, clientes ni WhatsApp, solo las compras por facturar. */}
+        <label className="af-field flex items-center gap-2">
+          <Checkbox checked={nuevo.soloFacturas} onCheckedChange={(v) => setNuevo({ ...nuevo, soloFacturas: !!v })} />
+          <span>Solo para facturar <span className="af-ink-soft text-sm">(no ve pedidos ni clientes)</span></span>
+        </label>
         {errorUsr && <div className="af-error">{errorUsr}</div>}
         <Button className="w-full" onClick={alta} disabled={creando}>
           {creando ? "Creando..." : "Crear usuario"}
@@ -16130,7 +16302,9 @@ export default function App() {
     return () => { cancelado = true; off(); };
   }, []);
 
-  const puedeUsarDatos = !nubeActiva || (sesion && perfil && perfil.activo);
+  // La cuenta de facturas no carga nada de la app (la base tampoco la deja):
+  // tiene su propia pantalla.
+  const puedeUsarDatos = !nubeActiva || (sesion && perfil && perfil.activo && perfil.rol !== "facturas");
 
   /* ---------------- Bandeja de WhatsApp ---------------- */
   const [conversaciones, setConversaciones] = useState([]);
@@ -18632,6 +18806,10 @@ export default function App() {
     return <CuentaBloqueadaView onSalir={cerrarSesion} />;
   }
 
+  if (nubeActiva && sesion && perfil && perfil.rol === "facturas") {
+    return <FacturadorView perfil={perfil} onSalir={cerrarSesion} />;
+  }
+
   if (cargando) {
     return (
       <div className="af-app af-loading">
@@ -20748,6 +20926,19 @@ html.teclado-abierto .af-fab { opacity: 0; pointer-events: none; transform: scal
 /* Un chip por dato fiscal: la etiqueta chiquita y el valor en monoespaciada,
    para reconocer de un vistazo cuál pide el portal. */
 .af-chip-fiscal { gap: 4px; }
+/* Cuenta de facturas */
+.af-facturador { min-height: 100dvh; background: var(--bg); color: var(--ink); }
+.af-facturador-hoja { max-width: 880px; margin: 0 auto; padding: calc(env(safe-area-inset-top, 0px) + 20px) 16px 48px; }
+.af-facturador-titulo { font-family: var(--fuente-titulos); font-size: 22px; font-weight: 800; }
+.af-facturador-sub { font-family: var(--fuente-titulos); font-size: 17px; font-weight: 800; margin-bottom: 8px; }
+.af-facturador-pasos { list-style: decimal; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; line-height: 1.45; }
+.af-facturador-datos { display: grid; grid-template-columns: minmax(120px, max-content) 1fr; gap: 4px 12px; margin-top: 8px; font-size: 15px; }
+.af-facturador-datos dt { color: var(--ink-soft); }
+.af-facturador-datos dd { min-width: 0; overflow-wrap: anywhere; }
+.af-facturador-copia { display: inline-flex; align-items: center; gap: 4px; font-weight: 700; text-align: left; overflow-wrap: anywhere; }
+.af-facturador-copia code { font-size: 15px; }
+.af-facturador-foto { display: block; width: 100%; max-width: 520px; margin-top: 12px; border-radius: 12px; border: 1px solid var(--line, rgb(0 0 0 / 0.1)); }
+.af-facturador-aviso { position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom, 0px) + 20px); transform: translateX(-50%); background: var(--ink); color: var(--bg); padding: 12px 16px; border-radius: 12px; font-weight: 600; max-width: calc(100vw - 32px); z-index: 70; }
 .af-folio-chip { display: inline-flex; align-items: center; gap: 8px; padding: 0; background: none; border: 0; cursor: pointer; color: var(--brand, hsl(var(--primary))); -webkit-tap-highlight-color: transparent; }
 .af-folio-chip code { user-select: text; -webkit-user-select: text; transition: background .15s ease; }
 .af-folio-chip:hover code { background: color-mix(in srgb, var(--ink-soft) 18%, transparent); }
