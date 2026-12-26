@@ -242,7 +242,7 @@ const Sidebar = React.forwardRef((
       >
         <div
           data-sidebar="sidebar"
-          className="flex h-full w-full flex-col bg-sidebar group-data-[variant=floating]:rounded-lg group-data-[variant=floating]:border group-data-[variant=floating]:border-sidebar-border group-data-[variant=floating]:shadow"
+          className="flex h-dvh max-h-full w-full flex-col bg-sidebar group-data-[variant=floating]:rounded-lg group-data-[variant=floating]:border group-data-[variant=floating]:border-sidebar-border group-data-[variant=floating]:shadow"
         >
           {children}
         </div>
@@ -250,6 +250,11 @@ const Sidebar = React.forwardRef((
     </div>
   )
 })
+// La caja de fuera mide la pantalla con las barras de Safari escondidas
+// (min-h-lvh, para que el fondo cubra al desplazarse). La de dentro mide lo
+// que SÍ se ve (h-dvh): si midiera lo mismo que la de fuera, con las barras
+// visibles el pie con el usuario quedaba debajo de la orilla y en el iPad
+// "no se veía el usuario" (Carlos, 26 dic 2026).
 Sidebar.displayName = "Sidebar"
 
 const SidebarTrigger = React.forwardRef(({ className, onClick, ...props }, ref) => {

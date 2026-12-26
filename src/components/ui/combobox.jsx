@@ -33,6 +33,8 @@ function opcionesDe(children) {
   return lista;
 }
 
+const sinAcentos = (t) => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+
 // Cuánto de la parte de abajo de la pantalla está tapado (teclado, barra de
 // Safari en el iPhone): la diferencia entre la ventana y lo que de verdad se ve.
 const tapadoAbajo = () => {
@@ -64,15 +66,32 @@ function Combobox({ value, onChange, children, className, style, disabled, place
     if (o.valor !== String(value ?? "")) onChange?.({ target: { value: o.valor } });
     setAbierto(false);
   };
+  // Buscar solo por el nombre, sin acentos ni mayúsculas. Antes cmdk buscaba
+  // también en el número de renglón (value = texto + índice): al escribir "1"
+  // salían 12 tiendas que no tenían ningún 1 (26 dic 2026).
+  const filtrar = React.useCallback((_valor, buscado, palabras) => {
+    const q = sinAcentos(buscado);
+    if (!q) return 1;
+    const t = sinAcentos((palabras || []).join(" "));
+    if (t.startsWith(q)) return 1;
+    return t.includes(q) ? 0.5 : 0;
+  }, []);
+  // Al escribir, la lista vuelve arriba: si no, la primera coincidencia
+  // (la marcada) podía quedar escondida arriba del área visible.
+  const [busqueda, setBusqueda] = React.useState("");
+  const listaRef = React.useRef(null);
+  React.useEffect(() => { if (listaRef.current) listaRef.current.scrollTop = 0; }, [busqueda]);
+  React.useEffect(() => { if (!abierto) setBusqueda(""); }, [abierto]);
   const lista = (grande) => (
-    <Command>
-      {conBuscador && <CommandInput data-teclear placeholder="Buscar…" className={grande ? "h-11 text-base" : "h-9"} />}
+    <Command filter={filtrar} className={grande && conBuscador ? "min-h-0 flex-1" : undefined}>
+      {conBuscador && <CommandInput data-teclear placeholder="Buscar…" value={busqueda} onValueChange={setBusqueda} className={grande ? "h-11 text-base" : "h-9"} />}
       {/* La lista nunca pasa del espacio libre en la pantalla: en un
           iPhone con la barra de Safari no cabía ni arriba ni abajo y se
           salía por arriba, escondida bajo el encabezado. Ahora se encoge
-          y se desplaza por dentro. */}
-      <CommandList className={grande
-        ? "max-h-[min(60dvh,520px)] overscroll-contain"
+          y se desplaza por dentro. En la hoja con buscador la lista llena
+          la hoja (que ya no cambia de alto al escribir). */}
+      <CommandList ref={listaRef} className={grande
+        ? conBuscador ? "max-h-none min-h-0 flex-1 overscroll-contain" : "max-h-[min(60dvh,520px)] overscroll-contain"
         : conBuscador
           ? "max-h-[min(300px,calc(var(--radix-popover-content-available-height)-44px))]"
           : "max-h-[min(300px,var(--radix-popover-content-available-height))]"}>
@@ -81,7 +100,7 @@ function Combobox({ value, onChange, children, className, style, disabled, place
           {opciones.map((o, i) => (
             <CommandItem
               key={o.valor + "_" + i}
-              value={o.texto + " " + i}
+              value={o.valor + "_" + i}
               keywords={[o.texto]}
               disabled={o.deshabilitada}
               className={grande ? "min-h-11 text-base" : undefined}
@@ -140,7 +159,7 @@ function Combobox({ value, onChange, children, className, style, disabled, place
         // Abajo se suma lo que tape la barra de Safari o el teclado: el
         // navegador cuenta esa franja como pantalla libre y no lo es.
         collisionPadding={{ top: 16, bottom: 24 + tapadoAbajo(), left: 12, right: 12 }}
-        className="z-[70] w-[--radix-popover-trigger-width] min-w-[12rem] p-0"
+        className="af-lista-combo z-[70] w-[--radix-popover-trigger-width] min-w-[12rem] p-0"
         align="start"
         // En celular/iPad NO se pone el cursor en el buscador al abrir: eso
         // sacaba el teclado y tapaba la lista aunque solo se quisiera elegir.
@@ -152,9 +171,18 @@ function Combobox({ value, onChange, children, className, style, disabled, place
       </PopoverContent>
     </Popover>
     <Drawer open={abierto && enHoja} onOpenChange={(o) => { if (!o) setAbierto(false); }}>
-      <DrawerContent className="pb-2" aria-describedby={undefined} onClick={(e) => e.stopPropagation()}>
+      {/* Con buscador la hoja tiene alto fijo: antes se encogía con cada
+          letra y el buscador brincaba de arriba a abajo bajo el dedo.
+          Su sombra de fondo es más clara: casi siempre se abre encima de
+          otra ventana y las dos juntas dejaban todo casi negro. */}
+      <DrawerContent
+        overlayClassName="bg-black/40"
+        className={cn("pb-2", conBuscador && "h-[min(80dvh,640px)]")}
+        aria-describedby={undefined}
+        onClick={(e) => e.stopPropagation()}
+      >
         <DrawerTitle className="px-2 pb-1 pt-3 text-center text-sm text-muted-foreground">{title || "Elige una opción"}</DrawerTitle>
-        <div className="mx-auto w-full max-w-lg px-1">{enHoja && lista(true)}</div>
+        <div className={cn("mx-auto w-full max-w-lg px-1", conBuscador && "flex min-h-0 flex-1 flex-col")}>{enHoja && lista(true)}</div>
       </DrawerContent>
     </Drawer>
     </>

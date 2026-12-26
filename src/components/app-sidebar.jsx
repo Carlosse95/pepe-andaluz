@@ -82,7 +82,8 @@ export function AppSidebar({ secciones, vista, onIr, usuario, onPerfil, onCerrar
         </SidebarGroup>
       </SidebarContent>
 
-      <SidebarFooter>
+      {/* En iPad el pie respeta la rayita de abajo de la pantalla. */}
+      <SidebarFooter className={isMobile ? undefined : "pb-[max(0.5rem,env(safe-area-inset-bottom))]"}>
         <SidebarMenu>
           <SidebarMenuItem>
             <DropdownMenu modal={false} onOpenChange={alCambiarMenu}>

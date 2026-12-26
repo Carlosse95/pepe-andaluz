@@ -894,8 +894,12 @@ const mensajeWhatsApp = (datos, modo, pago, mensajes, local) => {
   if (esPedido) {
     const pagado = sumaAbonos(datos.abonos);
     if (pagado > 0) {
-      lineas.push(`Anticipo recibido: ${money(pagado)}`);
-      lineas.push(`Saldo pendiente: ${money(saldoDe(total, pagado))}`);
+      // Si ya se pagó todo, se dice "Pagado" en vez de "Anticipo… saldo $0".
+      if (saldoDe(total, pagado) <= 0) lineas.push(`Pagado: ${money(pagado)}`);
+      else {
+        lineas.push(`Anticipo recibido: ${money(pagado)}`);
+        lineas.push(`Saldo pendiente: ${money(saldoDe(total, pagado))}`);
+      }
     }
   }
   // Datos de pago: solo si están configurados y todavía hay algo por cobrar.
@@ -5742,8 +5746,14 @@ function BuscadorFlotante({ inputRef, donde, pedidos, config, onCerrar, onAbrir,
 /*  Vista: Clientes                                                       */
 /* ---------------------------------------------------------------------- */
 
+const CLIENTES_POR_TANDA = 60;
 function ClientesView({ clientes, pedidos, config, onAddCliente, onImportarClientes, onUpdateCliente, onEliminarCliente, onNuevoPedidoPara, onAbrirPedido, onMarcarDevuelta, onCambiarEstado, onEnviarAvisoWhatsApp, avisosPendientes }) {
-  const [q, setQ] = useState("");
+  // Son ~3,500 clientes: lo tecleado sale al instante y la lista va detrás
+  // (useDeferredValue), y se pintan por tandas con "Ver más" (26 dic 2026:
+  // abrir Clientes trababa la pantalla ~0.7 s y cada letra se sentía).
+  const [qEscrito, setQ] = useState("");
+  const q = useDeferredValue(qEscrito);
+  const [cuantos, setCuantos] = useState(CLIENTES_POR_TANDA);
   const [detalleId, setDetalleId] = useState(LUGAR.cliente);
   useEffect(() => { LUGAR.cliente = detalleId; }, [detalleId]);
   const [nuevo, setNuevo] = useState(false);
@@ -6009,9 +6019,18 @@ function ClientesView({ clientes, pedidos, config, onAddCliente, onImportarClien
   // Cuándo pidió cada quien por última vez. Sirve para no perder de vista a
   // los que ya no vuelven: un cliente que dejó de pedir sin que nadie se dé
   // cuenta es dinero que se va sin ruido.
+  // En la misma vuelta se cuentan los pedidos de cada quien y si debe una
+  // paellera: antes cada renglón recorría TODOS los pedidos (3,500 × 3,500).
   const ultimaCompra = {};
+  const pedidosDe = {};
+  const debePaellera = {};
   pedidos.forEach((p) => {
-    if (!p.clienteId || !p.fecha) return;
+    if (!p.clienteId) return;
+    pedidosDe[p.clienteId] = (pedidosDe[p.clienteId] || 0) + 1;
+    if ((p.estado || "pendiente") === "entregado" && (p.items || []).some((it) => it.tipo === "paella" && it.enPaellera && !it.paelleraDevuelta)) {
+      debePaellera[p.clienteId] = true;
+    }
+    if (!p.fecha) return;
     if (!ultimaCompra[p.clienteId] || p.fecha > ultimaCompra[p.clienteId]) {
       ultimaCompra[p.clienteId] = p.fecha;
     }
@@ -6032,9 +6051,10 @@ function ClientesView({ clientes, pedidos, config, onAddCliente, onImportarClien
     .filter((x) => x.dias !== null && x.dias >= DIAS_PARA_EXTRANARLOS)
     .sort((a, b) => b.dias - a.dias);
 
+  const idsAusentes = new Set(clientesQueNoVuelven.map((x) => x.cliente.id));
   const lista = clientes
     .filter((c) => clienteCoincide(c, q))
-    .filter((c) => (soloAusentes ? clientesQueNoVuelven.some((x) => x.cliente.id === c.id) : true))
+    .filter((c) => (soloAusentes ? idsAusentes.has(c.id) : true))
     .sort((a, b) => {
       // Al ver los ausentes, primero los que llevan más tiempo sin pedir.
       if (soloAusentes) return (diasSinPedir(b) || 0) - (diasSinPedir(a) || 0);
@@ -6045,7 +6065,7 @@ function ClientesView({ clientes, pedidos, config, onAddCliente, onImportarClien
     <div>
       <div className="af-search-wrap mb-3">
         <Search size={18} className="af-search-icon" />
-        <Input className="af-input-search" placeholder="Buscar cliente..." value={q} onChange={(e) => setQ(e.target.value)} />
+        <Input className="af-input-search" placeholder="Buscar cliente..." value={qEscrito} onChange={(e) => { setQ(e.target.value); setCuantos(CLIENTES_POR_TANDA); }} />
       </div>
       <div className="mb-3 flex items-center gap-2">
       <Button variant="secondary"
@@ -6107,14 +6127,15 @@ function ClientesView({ clientes, pedidos, config, onAddCliente, onImportarClien
       )}
 
       {lista.length === 0 ? (
-        <EmptyState icon={<Users size={28} />} title="Sin clientes todavía" subtitle="Se crean automáticamente al registrar un pedido." />
+        clientes.length > 0
+          ? <EmptyState icon={<Search size={28} />} title="No hay coincidencias" subtitle="Prueba con otra parte del nombre o con el teléfono." />
+          : <EmptyState icon={<Users size={28} />} title="Sin clientes todavía" subtitle="Se crean automáticamente al registrar un pedido." />
       ) : (
+        <>
         <Card className="divide-y divide-border">
-          {lista.map((c) => {
-            const n = pedidos.filter((p) => p.clienteId === c.id).length;
-            const tienePendiente = pedidos.some(
-              (p) => p.clienteId === c.id && (p.estado || "pendiente") === "entregado" && p.items.some((it) => it.tipo === "paella" && it.enPaellera && !it.paelleraDevuelta)
-            );
+          {lista.slice(0, cuantos).map((c) => {
+            const n = pedidosDe[c.id] || 0;
+            const tienePendiente = !!debePaellera[c.id];
             return (
               <div key={c.id} role="button" tabIndex={0} className="cursor-pointer px-4 py-3 hover:bg-accent/40" onClick={() => setDetalleId(c.id)}>
                 <div className="flex items-center justify-between">
@@ -6159,6 +6180,12 @@ function ClientesView({ clientes, pedidos, config, onAddCliente, onImportarClien
             );
           })}
         </Card>
+        {lista.length > cuantos && (
+          <Button variant="outline" className="w-full mt-3" onClick={() => setCuantos((n) => n + CLIENTES_POR_TANDA * 2)}>
+            Ver más ({lista.length - cuantos} más)
+          </Button>
+        )}
+        </>
       )}
 
       {/* Revisar antes de meter nada: una agenda de celular trae de todo
@@ -10880,7 +10907,7 @@ function ReportesView({ onRecordado, pedirGasto = 0, pedidos, historico, onGuard
               </div>
             ) : (
               <Combobox
-               
+                title="¿En qué tienda?"
                 value={nuevoGasto.tienda || ""}
                 onChange={(e) => {
                   if (e.target.value === "__otra__") { setTiendaOtra(true); setNuevoGasto({ ...nuevoGasto, tienda: "" }); }
@@ -11795,7 +11822,7 @@ function ReportesView({ onRecordado, pedirGasto = 0, pedidos, historico, onGuard
               <Field>
                 <FieldLabel>¿En qué tienda?</FieldLabel>
                 <Combobox
-                 
+                  title="¿En qué tienda?"
                   value={gastoEditando.tienda || ""}
                   onChange={(e) => setGastoEditando({ ...gastoEditando, tienda: e.target.value })}
                 >
@@ -15541,7 +15568,7 @@ function NuevoPedidoView({ config, clientes, pedidos = [], form, setForm, onAddC
                 </div>
                 <div className="af-combo-list">
                   {sugeridos.length === 0 && (
-                    <div className="af-hint" style={{ padding: "12px 13px" }}>Sin clientes todavía. Crea uno nuevo abajo.</div>
+                    <div className="af-hint" style={{ padding: "12px 13px" }}>{busqueda.trim() ? "No hay coincidencias. Crea uno nuevo abajo." : "Sin clientes todavía. Crea uno nuevo abajo."}</div>
                   )}
                   {sugeridos.map((c) => (
                     <div key={c.id} className="af-combo-item" onClick={() => seleccionarCliente(c)}>
@@ -15553,7 +15580,16 @@ function NuevoPedidoView({ config, clientes, pedidos = [], form, setForm, onAddC
                     </div>
                   ))}
                 </div>
-                <div className="af-combo-new" onClick={() => { setMostrarNuevo(true); setMostrarClientes(false); }}>
+                <div className="af-combo-new" onClick={() => {
+                  // Lo que ya se escribió en el buscador pasa al cliente nuevo
+                  // (nombre o teléfono), para no volver a teclearlo.
+                  const escrito = busqueda.trim();
+                  if (escrito) {
+                    const esTel = /^[\d\s()+-]{7,}$/.test(escrito);
+                    setNuevoCliente((n) => esTel ? (n.telefono ? n : { ...n, telefono: escrito }) : (n.nombre ? n : { ...n, nombre: escrito }));
+                  }
+                  setMostrarNuevo(true); setMostrarClientes(false);
+                }}>
                   <CirclePlus size={15} /> Crear cliente nuevo
                 </div>
               </div>
@@ -19023,9 +19059,6 @@ export default function App() {
         onGuardar={guardarPerfilPersonal}
       />
       <SidebarInset className="af-main min-w-0">
-        <LetreroNube pendientes={nubePendiente} onReintentar={reintentarPendientes} />
-        <LetreroAtrasada atrasada={atrasada} onRecargar={() => recargarParaDestrabar(true)} />
-        {view !== "nuevo" && view !== "pedidos-web" && <LetreroPedidosWeb filas={pedidosWeb} onAbrir={() => irAVista("pedidos-web")} />}
         <FichaPedidoWeb
           fila={pedidosWeb.find((f) => f.id === pedidoWebAbierto) || null}
           ocupado={aceptandoWeb}
@@ -19033,6 +19066,13 @@ export default function App() {
           onAceptar={aceptarPedidoWeb}
           onRechazar={rechazarPedidoWeb}
         />
+        {/* Letreros y encabezado van juntos en una sola franja fija (26 dic
+            2026): cada uno fijo por su lado a top 0, el letrero de pedido web
+            se encimaba al deslizar y tapaba el menú, la lupa y la campana. */}
+        <div className="af-arriba">
+        <LetreroNube pendientes={nubePendiente} onReintentar={reintentarPendientes} />
+        <LetreroAtrasada atrasada={atrasada} onRecargar={() => recargarParaDestrabar(true)} />
+        {view !== "nuevo" && view !== "pedidos-web" && <LetreroPedidosWeb filas={pedidosWeb} onAbrir={() => irAVista("pedidos-web")} />}
         <div className="af-header">
           {view === "nuevo" ? (
             <div className="af-header-back">
@@ -19053,7 +19093,7 @@ export default function App() {
                   la vista y se abre sola al pasar el mouse; este botón abría
                   OTRO menú encima (Carlos, 19 nov 2026: "me sale doble menú"). */}
               <span className="af-trigger-celular relative -ml-1 shrink-0">
-                <SidebarTrigger className="af-sidebar-trigger" />
+                <SidebarTrigger className="af-sidebar-trigger size-10" />
                 {pedidosWeb.length > 0 && (
                   <span className="pointer-events-none absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-pimenton px-1 text-2xs font-bold text-white">
                     {pedidosWeb.length > 9 ? "9+" : pedidosWeb.length}
@@ -19070,6 +19110,7 @@ export default function App() {
               </div>
             </div>
           )}
+        </div>
         </div>
 
         {/* Botón flotante "+": lo que más se usa (nuevo pedido, nuevo gasto,
@@ -20316,6 +20357,20 @@ input[type="date"]::-webkit-date-and-time-value { text-align: left; min-height: 
 
 @media (min-width: 700px) { .af-trigger-celular { display: none; } }
 
+/* Listas desplegables (Combobox) en pantallas de dedo (iPad): sin la
+   animación de zoom y con renglones de 44 px (Carlos, 26 dic 2026: la de
+   tiendas en gastos "se ve raro y se siente trabada"). */
+@media (pointer: coarse) {
+  .af-lista-combo { animation: none !important; box-shadow: 0 10px 28px -8px rgba(0,0,0,0.28) !important; }
+  .af-lista-combo [cmdk-item] { min-height: 44px; }
+}
+/* Hojas de abajo (vaul) más rápidas: medio segundo al abrir y otro al cerrar
+   se sentía "trabado" en las listas de gastos (26 dic 2026). */
+[data-vaul-drawer], [data-vaul-overlay] { animation-duration: 0.28s !important; transition-duration: 0.28s !important; }
+/* Franja de arriba: letreros + encabezado juntos, fija como un solo bloque.
+   Dentro, cada pieza deja de ser fija por su cuenta (si no, se enciman). */
+.af-arriba { position: sticky; top: 0; z-index: 48; /* debajo del menú lateral del celular (z 50) */ }
+.af-arriba > .af-letrero-nube, .af-arriba > .af-letrero-web, .af-arriba > .af-header { position: relative !important; top: auto; }
 /* Pedido nuevo de la página: letrero que se queda arriba hasta aceptarlo o rechazarlo */
 .af-letrero-web {
   position: sticky; top: 0; z-index: 48; /* debajo del menú lateral del celular (z 50) */ display: flex; align-items: center; gap: 12px; width: 100%;
@@ -20636,6 +20691,11 @@ input[type="date"]::-webkit-date-and-time-value { text-align: left; min-height: 
 .af-lista-gastos { gap: 0; }
 /* Modo oscuro: la franja de marca (encabezado) y el sello del logo. */
 .dark .af-app { --marca: hsl(211 30% 12%); --glass: rgba(16, 24, 32, 0.7); --chrome-deep: hsl(211 30% 8%); }
+/* Rojos legibles en modo oscuro (26 dic 2026): los montos de gasto, "Sin pedir
+   3 meses", "Te queda −$…" usaban el rojo oscuro del modo claro sobre la
+   tarjeta oscura y casi no se leían. Los fondos rojos con letra blanca no cambian. */
+.dark .af-app { --gasto: hsl(var(--error-fuerte)); }
+.dark .af-rent-badge.malo, .dark .af-btn-quitar-filtros, .dark .text-pimenton { color: hsl(var(--error-fuerte)); }
 .dark .af-logo-barra, .dark .af-logo-mark { background-color: hsl(var(--lavanda)); }
 /* Azul sobre fondo azulado no se leía en oscuro: letra clara. */
 .dark .af-aviso-cobro { color: hsl(var(--foreground)); }

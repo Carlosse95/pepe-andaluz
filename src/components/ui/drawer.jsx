@@ -42,10 +42,10 @@ const DrawerOverlay = React.forwardRef(function DrawerOverlay({ className, ...pr
   );
 });
 
-const DrawerContent = React.forwardRef(function DrawerContent({ className, children, ...props }, ref) {
+const DrawerContent = React.forwardRef(function DrawerContent({ className, overlayClassName, children, ...props }, ref) {
   return (
     <DrawerPortal>
-      <DrawerOverlay />
+      <DrawerOverlay className={overlayClassName} />
       <DrawerPrimitive.Content
         ref={ref}
         data-slot="drawer-content"
