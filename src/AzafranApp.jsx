@@ -18547,6 +18547,18 @@ export default function App() {
     guardarConfig({ ...config, desechables, ingredientes, extras: extrasCat });
 
     guardarPedidos(nuevaLista);
+    // La dirección de un pedido a domicilio se queda también en la ficha del
+    // cliente, si su ficha no tenía ninguna (Carlos, 26 dic 2026: José la
+    // escribía en cada pedido y la ficha seguía vacía). Si la ficha ya tiene
+    // una, no se toca: puede ser la de su casa y esta la de un evento; las
+    // de pedidos anteriores igual salen como botones al hacer el siguiente.
+    if (pedidoObj.entrega && pedidoObj.clienteId) {
+      const u = (pedidoObj.ubicacion || "").trim(), d = (pedidoObj.direccion || "").trim();
+      const cli = clientesRef.current.find((c) => c.id === pedidoObj.clienteId);
+      if (cli && (u || d) && !(cli.ubicacion || "").trim() && !(cli.direccion || "").trim()) {
+        guardarClientes(clientesRef.current.map((c) => (c.id === cli.id ? { ...c, ubicacion: u, direccion: d } : c)));
+      }
+    }
     olvidarBorrador();
     if (esNuevo && form.webId) {
       // Ya quedó en la lista: el pedido de la página se da por aceptado.
