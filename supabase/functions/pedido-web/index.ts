@@ -241,8 +241,9 @@ Deno.serve(async (req) => {
       if (cantidad > 100) return responder({ error: `Para más de 100 de ${texto(x.nombre, 80)}, mándanos tu pedido por WhatsApp y con gusto lo vemos.`, whatsapp: true }, 400);
       if (cantidad <= 0 || cantidad % 1 !== 0) return responder({ error: `Revisa la cantidad de ${texto(x.nombre, 80)}.` }, 400);
       if (soloBacalao && !/^\s*bacalao\b/i.test(texto(x.nombre, 80))) return responder({ error: AVISO_BACALAO }, 400);
-      // Tortilla española agotada para el 24 de diciembre de 2026 (15 dic 2026).
-      if (fecha === "2026-12-24" && /^\s*tortilla/i.test(texto(x.nombre, 80))) return responder({ error: "Para el 24 de diciembre ya no tenemos tortilla española. Quítala del pedido o elige otro día." }, 400);
+      // Sin tortilla española el 24 (agotada, 15 dic 2026) y el 31 de diciembre
+      // de 2026 (no se prepara ese día, 28 dic 2026). Igual en menu-web/app.js.
+      if ((fecha === "2026-12-24" || fecha === "2026-12-31") && /^\s*tortilla/i.test(texto(x.nombre, 80))) return responder({ error: `Para el ${fecha === "2026-12-31" ? "31" : "24"} de diciembre no tenemos tortilla española. Quítala del pedido o elige otro día.` }, 400);
       const faltan24 = fecha === hoy || (fecha === masDias(hoy, 1) && aMinutos(hora) < aMinutos(horaMerida()) - TOLERANCIA);
       if (faltan24 && pideAnticipo(x)) return responder({ error: `${texto(x.nombre, 80)} se pide con 24 horas de anticipación: elige otra hora u otro día, o quítalo del pedido.` }, 400);
       const precio = numero(x.precio);
