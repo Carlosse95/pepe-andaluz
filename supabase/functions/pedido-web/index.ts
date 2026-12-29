@@ -155,7 +155,12 @@ Deno.serve(async (req) => {
   const notasCliente = texto(d.notas, 1000);
   const hoy = hoyMerida();
   // El 24 y el 31 de diciembre no hay servicio a domicilio (17 dic 2026, igual que en la página).
-  const sinDomicilio = (dia: string) => ["12-24", "12-31"].includes(dia.slice(5));
+  // Del 2 al 11 de enero de 2027 (la familia de viaje): solo para recoger y
+  // máximo 2 pedidos al día, contando los de la app (Carlos, 29 dic 2026).
+  // Igual en la página y en menu-publico.
+  const enPausa = (dia: string) => dia >= "2027-01-02" && dia <= "2027-01-11";
+  const TOPE_PAUSA = 2;
+  const sinDomicilio = (dia: string) => ["12-24", "12-31"].includes(dia.slice(5)) || enPausa(dia);
   // Días llenos y días de solo bacalao (igual que en la página). El 23 y 24 dic
   // ya no están llenos para el bacalao: todavía hay para vender (22 dic 2026).
   const diaLleno = ["2026-12-20", "2026-12-25"].includes(fecha);
@@ -184,6 +189,13 @@ Deno.serve(async (req) => {
     aDomicilio && direccion.length < 10 ? "Escribe la dirección completa de entrega." :
     aDomicilio && ubicacion && !/^https?:\/\//i.test(ubicacion) && !/^-?\d{1,2}\.\d+,\s*-?\d{1,3}\.\d+$/.test(ubicacion) ? "Revisa la ubicación." : "";
   if (falta) return responder({ error: falta }, 400);
+  if (enPausa(fecha)) {
+    const { data: cuenta, error: errCuenta } = await admin.rpc("pedidos_por_dia", { desde: fecha, hasta: fecha });
+    if (errCuenta) return responder({ error: "No pudimos recibir tu pedido. Intenta otra vez o escríbenos por WhatsApp." }, 503);
+    if (((cuenta || [])[0]?.n || 0) >= TOPE_PAUSA) {
+      return responder({ error: "Para ese día ya no tenemos lugar. Elige otro día.", lleno: true }, 400);
+    }
+  }
 
   // ---------- Límite contra abusos ----------
   const ip = (req.headers.get("x-forwarded-for") || "").split(",")[0].trim() || "sin-ip";

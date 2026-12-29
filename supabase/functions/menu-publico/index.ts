@@ -49,5 +49,14 @@ Deno.serve(async (req: Request) => {
       unidad: texto(e.unidad), categoria: texto(e.categoria) || "platillo",
     })),
   };
-  return new Response(JSON.stringify(menu), { headers: CABECERAS });
+  // Del 2 al 11 de enero de 2027: máximo 2 pedidos al día (contando los de la
+  // app). Se dice qué días ya se llenaron para que la página no los ofrezca.
+  // Solo fechas, nada de los pedidos. Igual en pedido-web (29 dic 2026).
+  let llenos: string[] = [];
+  const hoy = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Merida" }).format(new Date());
+  if (hoy <= "2027-01-11") {
+    const { data: cuenta } = await supabase.rpc("pedidos_por_dia", { desde: "2027-01-02", hasta: "2027-01-11" });
+    llenos = (cuenta || []).filter((x: { n: number }) => x.n >= 2).map((x: { fecha: string }) => x.fecha);
+  }
+  return new Response(JSON.stringify({ ...menu, llenos }), { headers: CABECERAS });
 });
