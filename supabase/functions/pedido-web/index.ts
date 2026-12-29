@@ -159,8 +159,14 @@ Deno.serve(async (req) => {
   // Días llenos y días de solo bacalao (igual que en la página). El 23 y 24 dic
   // ya no están llenos para el bacalao: todavía hay para vender (22 dic 2026).
   const diaLleno = ["2026-12-20", "2026-12-25"].includes(fecha);
-  const soloBacalao = ["2026-12-23", "2026-12-24"].includes(fecha);
-  const AVISO_BACALAO = "Para el 23 y 24 de diciembre solo aceptamos pedidos de bacalao. Quita lo demás del pedido o elige otro día.";
+  // Días en que solo se acepta parte del menú: 23 y 24 dic solo bacalao; 30 y
+  // 31 dic solo croquetas, bacalao y solomillo (29 dic 2026). Igual en la página.
+  const finDeAno = ["2026-12-30", "2026-12-31"].includes(fecha);
+  const soloBacalao = ["2026-12-23", "2026-12-24"].includes(fecha) || finDeAno;
+  const seVendeEseDia = (nombre: string) => (finDeAno ? /^\s*(croquetas?|bacalao|solomillo)\b/i : /^\s*bacalao\b/i).test(nombre);
+  const AVISO_BACALAO = finDeAno
+    ? "Para el 30 y 31 de diciembre solo aceptamos pedidos de croquetas, bacalao y solomillo. Quita lo demás del pedido o elige otro día."
+    : "Para el 23 y 24 de diciembre solo aceptamos pedidos de bacalao. Quita lo demás del pedido o elige otro día.";
   const falta =
     nombre.split(" ").filter((x) => x.length > 1).length < 2 ? "Escribe tu nombre completo." :
     !telefonoBien ? (lada === "52" || lada === "1" ? "Revisa tu WhatsApp: deben ser 10 dígitos. Si es de otro país, elige su lada." : "Revisa tu WhatsApp: el número no está completo.") :
@@ -240,7 +246,7 @@ Deno.serve(async (req) => {
       if (!x) return responder({ error: "Un platillo de tu pedido ya no está disponible. Revisa tu pedido y envíalo otra vez.", cambio: true }, 409);
       if (cantidad > 100) return responder({ error: `Para más de 100 de ${texto(x.nombre, 80)}, mándanos tu pedido por WhatsApp y con gusto lo vemos.`, whatsapp: true }, 400);
       if (cantidad <= 0 || cantidad % 1 !== 0) return responder({ error: `Revisa la cantidad de ${texto(x.nombre, 80)}.` }, 400);
-      if (soloBacalao && !/^\s*bacalao\b/i.test(texto(x.nombre, 80))) return responder({ error: AVISO_BACALAO }, 400);
+      if (soloBacalao && !seVendeEseDia(texto(x.nombre, 80))) return responder({ error: AVISO_BACALAO }, 400);
       // Sin tortilla española el 24 (agotada, 15 dic 2026) y el 31 de diciembre
       // de 2026 (no se prepara ese día, 28 dic 2026). Igual en menu-web/app.js.
       if ((fecha === "2026-12-24" || fecha === "2026-12-31") && /^\s*tortilla/i.test(texto(x.nombre, 80))) return responder({ error: `Para el ${fecha === "2026-12-31" ? "31" : "24"} de diciembre no tenemos tortilla española. Quítala del pedido o elige otro día.` }, 400);
