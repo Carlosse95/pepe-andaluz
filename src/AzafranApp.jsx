@@ -17613,7 +17613,18 @@ export default function App() {
     showToast(`Se agregaron ${creados.length} cliente${creados.length === 1 ? "" : "s"}`);
   };
 
-  const addCliente = (data) => {
+  // Un número escrito en "Ubicación" con el teléfono vacío va al teléfono: sin
+  // teléfono no se ofrece mandar la confirmación (30 dic 2026, a Pepe se le fue
+  // el número al campo de abajo y no le salía el mensaje). Una ubicación de
+  // verdad lleva liga o coordenadas con punto, así que no se confunde.
+  const telefonoEnSuLugar = (c) => {
+    const u = (c.ubicacion || "").trim();
+    if ((c.telefono || "").trim() || !/^\+?[\d\s()-]+$/.test(u) || u.replace(/\D/g, "").length < 10) return c;
+    return { ...c, telefono: u, ubicacion: "" };
+  };
+
+  const addCliente = (datos) => {
+    const data = telefonoEnSuLugar(datos);
     const c = {
       id: uid(),
       nombre: data.nombre.trim(),
@@ -17627,7 +17638,8 @@ export default function App() {
     return c;
   };
 
-  const updateCliente = (actualizado) => {
+  const updateCliente = (editado) => {
+    const actualizado = telefonoEnSuLugar(editado);
     const anterior = clientes.find((c) => c.id === actualizado.id);
     guardarClientes(clientes.map((c) => (c.id === actualizado.id ? actualizado : c)));
 
@@ -18654,6 +18666,9 @@ export default function App() {
     const totalFranja = otrasEnFranja + paellasPropias;
     const base = form.pedidoId ? "Pedido actualizado" : `Pedido ${fmtFolio(pedidoObj.folio, "#")} guardado`;
     if (opciones?.conRecibo === true && !pedidoObj.clienteTelefono) showToast("Guardado. Este cliente no tiene teléfono: abre el pedido para bajar su recibo.", "aviso");
+    // Sin teléfono no sale la ventana del mensaje: se dice por qué, en vez de
+    // quedarse callado (30 dic 2026, Pepe no sabía por qué no le salía).
+    else if (!pedidoObj.clienteTelefono && !viejo) showToast(`${base}. No tiene teléfono, por eso no sale el mensaje: agrégalo en la ficha del cliente.`, "aviso");
     else showToast(base);
     // La alerta de demasiadas paellas en una franja de horario se muestra en
     // su propia ventana (no en el toast, que desaparece solo y es fácil de
